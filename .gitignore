@@ -13,3 +13,5 @@ frontend/public/data/
 test-results/
 .vite/
 release/
+tools/promo/work/
+docs/promo/*.mp4

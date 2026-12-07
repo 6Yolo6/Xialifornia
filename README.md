@@ -16,6 +16,20 @@
 
 更多截图在 [docs/screenshots/](docs/screenshots/)。
 
+## 实机宣传片与一键重录
+
+- **直接下载观看**：[1080p 高清原片（64.77 MB）](https://github.com/6Yolo6/Xialifornia/releases/download/v0.1.0/Xialifornia-Promo-v0.1.mp4) · [720p 轻量分享版（7.67 MB）](https://github.com/6Yolo6/Xialifornia/releases/download/v0.1.0/Xialifornia-Promo-v0.1-lite.mp4) · [离线试玩包 v0.1.0](https://github.com/6Yolo6/Xialifornia/releases/tag/v0.1.0)
+- **在新主机一键生成零卡顿 60fps 宣传片**（需已安装 Node.js、Python 3.10+、FFmpeg 与 Chrome/Edge；若缺少 `frontend/public/data/` 地图包会自动从 Release 拉取）：
+  - **Windows**：直接双击 `tools\promo\一键生成宣传片.bat`，或在终端执行：
+    ```powershell
+    powershell -ExecutionPolicy Bypass -File tools\promo\run_promo.ps1 -Mode frame-step -Fps 60 -Quality ultra
+    ```
+  - **macOS / Linux**：
+    ```bash
+    bash tools/promo/run_promo.sh frame-step 60 ultra
+    ```
+  - 支持两种录制模式：`frame-step`（逐帧锁帧模式，任意硬件 100% 零掉帧零卡顿）与 `realtime`（高配独显实时 60fps 极速录屏）。成片输出到 `docs/promo/`。
+
 > 这是一个可玩的原型，不是成品。哪些做完了、哪些没做、哪些内容不是真实数据，见 [docs/development-plan.md](docs/development-plan.md) 和 [docs/data-sources.md](docs/data-sources.md)。
 
 ## 运行
