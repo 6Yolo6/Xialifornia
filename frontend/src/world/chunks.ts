@@ -1,0 +1,403 @@
+// 分块流式加载与 LOD：近景精细几何（道路/建筑/植被/路灯），远景只保留高层建筑与大桥的低模。
+import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { CONFIG, QualityPreset } from "../game/config";
+import { HERO_REPLACE_ZONES } from "../city/assets";
+import { makeMaterials } from "../city/materials";
+import { WorldData } from "./WorldData";
+
+const OX = -24576, OZ = -45056, CH = 2048;
+
+function paint(g: THREE.BufferGeometry, col: number, sway: (y: number, x: number, z: number) => number): THREE.BufferGeometry {
+  const n = g.attributes.position.count, c = new Float32Array(n * 3), s = new Float32Array(n), k = new THREE.Color(col), p = g.attributes.position;
+  for (let i = 0; i < n; i++) { const v = 0.85 + 0.3 * Math.abs(Math.sin(i * 12.9898)); c[i * 3] = k.r * v; c[i * 3 + 1] = k.g * v; c[i * 3 + 2] = k.b * v; s[i] = sway(p.getY(i), p.getX(i), p.getZ(i)); }
+  g.setAttribute("color", new THREE.BufferAttribute(c, 3)); g.setAttribute("sway", new THREE.BufferAttribute(s, 1));
+  const out = g.index ? g.toNonIndexed() : g; out.deleteAttribute("uv"); return out;
+}
+
+export function treeGeometries() {
+  // 棕榈/王椰：膨大根基 + 自然弯弧环纹树干 + 绿色叶鞘 + 10 片双层V脊羽状大椰叶（轻量化 ~168 面，剪影饱满）
+  const parts: THREE.BufferGeometry[] = [];
+  const trunkH = 7.4;
+  const trunk = new THREE.CylinderGeometry(0.14, 0.28, trunkH, 5, 4, true); trunk.translate(0, trunkH * 0.5, 0);
+  const tp = trunk.attributes.position;
+  for (let i = 0; i < tp.count; i++) {
+    const y = tp.getY(i), u = Math.max(0, Math.min(1, y / trunkH));
+    const flare = u < 0.18 ? 1 + 0.36 * Math.pow(1 - u / 0.18, 2) : 1 + Math.sin(u * Math.PI * 10) * 0.04;
+    const bend = Math.pow(u, 1.9) * 0.62;
+    tp.setXYZ(i, tp.getX(i) * flare + bend, y, tp.getZ(i) * flare);
+  }
+  trunk.computeVertexNormals();
+  parts.push(paint(trunk, 0x73614d, (y) => (y / trunkH) * 0.52));
+  const sheath = new THREE.CylinderGeometry(0.19, 0.16, 1.15, 5, 1, true);
+  sheath.translate(0.62, trunkH + 0.48, 0);
+  parts.push(paint(sheath, 0x3d7b32, () => 0.54));
+  const layers: [number, number, number, number, number][] = [
+    [6, 4.50, 0.90, 0.56, 0.18], // 下层舒展垂弧大椰叶
+    [4, 3.35, 1.42, 0.22, 0.70], // 中上层舒展主叶
+  ];
+  let frondIdx = 0;
+  for (const [count, len, lift, droop, phase] of layers) {
+    for (let i = 0; i < count; i++) {
+      const f = new THREE.PlaneGeometry(1.52, len, 2, 3); f.translate(0, len * 0.5, 0);
+      const fp = f.attributes.position;
+      for (let k = 0; k < fp.count; k++) {
+        const t = fp.getY(k) / len;
+        const edge = Math.abs(fp.getX(k)) > 0.05;
+        // 羽状锯齿包络：让海风椰叶边缘呈现自然分瓣层次
+        const serrate = edge ? (0.76 + 0.30 * Math.abs(Math.sin(t * Math.PI * 7.0))) : 1.0;
+        const widthEnv = Math.sin(Math.pow(t, 0.70) * Math.PI) * serrate;
+        const vFold = edge ? -0.22 * widthEnv : 0.05;
+        const yArc = lift * t - droop * t * t * 2.45 + vFold;
+        const zReach = t * len * 0.92;
+        fp.setXYZ(k, fp.getX(k) * widthEnv, yArc, zReach);
+      }
+      f.rotateY((i / count) * Math.PI * 2 + phase);
+      f.translate(0.62, trunkH + 0.92, 0);
+      f.computeVertexNormals();
+      const col = frondIdx++ % 3 === 0 ? 0x377227 : frondIdx % 2 ? 0x498930 : 0x569a38;
+      parts.push(paint(f, col, (_y, x, z) => 0.55 + Math.hypot(x - 0.62, z) * 0.16));
+    }
+  }
+  const palm = mergeGeometries(parts)!;
+  // 闽南大榕树（粗壮板根树干 + 分叉主枝 + 垂挂气根 + 多层次舒展绿冠）
+  const b: THREE.BufferGeometry[] = [];
+  const bt = new THREE.CylinderGeometry(0.20, 0.36, 3.1, 5, 2, true); bt.translate(0, 1.55, 0);
+  const btp = bt.attributes.position;
+  for (let i = 0; i < btp.count; i++) {
+    const y = btp.getY(i), u = Math.max(0, Math.min(1, y / 3.1));
+    const a = Math.atan2(btp.getZ(i), btp.getX(i));
+    const buttress = u < 0.28 ? 1 + 0.42 * Math.pow(1 - u / 0.28, 2) * (0.65 + 0.35 * Math.cos(a * 3)) : 1;
+    btp.setXYZ(i, btp.getX(i) * buttress + Math.sin(u * Math.PI) * 0.16, y, btp.getZ(i) * buttress);
+  }
+  bt.computeVertexNormals();
+  b.push(paint(bt, 0x5c4c3d, (y) => (y / 3.1) * 0.14));
+  for (let k = 0; k < 3; k++) {
+    const a = (k / 3) * Math.PI * 2 + 0.35;
+    const limb = new THREE.CylinderGeometry(0.08, 0.15, 2.15, 4, 1, true);
+    limb.translate(0, 1.0, 0); limb.rotateZ(0.58); limb.rotateY(a); limb.translate(0.08, 2.6, 0);
+    b.push(paint(limb, 0x5c4c3d, () => 0.18));
+    const root = new THREE.CylinderGeometry(0.025, 0.032, 2.4, 3, 1, true);
+    root.translate(Math.cos(a) * 1.35, 2.25, Math.sin(a) * 1.35);
+    b.push(paint(root, 0x6b5a46, (y) => 0.25 + Math.max(0, 3.4 - y) * 0.18));
+  }
+  const banyanLobes: [number, number, number, number, number, number][] = [
+    [0.0, 5.25, 0.0, 2.65, 0.64, 0x4b8732],
+    [1.65, 4.35, 0.85, 2.05, 0.58, 0x3b712a],
+    [-1.60, 4.45, 0.95, 2.00, 0.58, 0x3f782d],
+    [0.15, 4.25, -1.75, 2.05, 0.56, 0x356826],
+    [-1.15, 4.20, -1.15, 1.75, 0.55, 0x316224],
+    [0.35, 5.85, 0.15, 1.85, 0.52, 0x56963a],
+  ];
+  for (const [lx, ly, lz, lr, sy, col] of banyanLobes) {
+    const s = new THREE.SphereGeometry(lr, 5, 3);
+    const sp = s.attributes.position;
+    for (let i = 0; i < sp.count; i++) {
+      const vx = sp.getX(i), vy = sp.getY(i), vz = sp.getZ(i);
+      const bump = 1 + 0.16 * Math.sin(vx * 2.4 + vz * 1.9) * Math.cos(vy * 2.5);
+      sp.setXYZ(i, vx * bump, vy * sy * bump, vz * bump);
+    }
+    s.translate(lx, ly, lz); s.computeVertexNormals();
+    b.push(paint(s, col, (yy) => 0.34 + Math.max(0, yy - 3.0) * 0.10));
+  }
+  const broad = mergeGeometries(b)!;
+  // 厦门市树·凤凰木（斜展分叉树干 + 宽阔平展伞状羽叶 + 顶部火红凤凰花簇）
+  const ph: THREE.BufferGeometry[] = [];
+  const pt = new THREE.CylinderGeometry(0.15, 0.26, 3.4, 5, 2, true); pt.translate(0, 1.7, 0);
+  const ptp = pt.attributes.position;
+  for (let i = 0; i < ptp.count; i++) {
+    const y = ptp.getY(i), u = Math.max(0, Math.min(1, y / 3.4));
+    ptp.setXYZ(i, ptp.getX(i) + Math.pow(u, 1.6) * 0.38, y, ptp.getZ(i));
+  }
+  pt.computeVertexNormals();
+  ph.push(paint(pt, 0x6a5c4e, (y) => (y / 3.4) * 0.16));
+  for (let k = 0; k < 3; k++) {
+    const a = (k / 3) * Math.PI * 2 + 0.5;
+    const limb = new THREE.CylinderGeometry(0.07, 0.13, 2.6, 4, 1, true);
+    limb.translate(0, 1.25, 0); limb.rotateZ(0.76); limb.rotateY(a); limb.translate(0.32, 2.95, 0);
+    ph.push(paint(limb, 0x6a5c4e, () => 0.20));
+  }
+  const phoenixGreen: [number, number, number, number, number][] = [
+    [0.35, 4.85, 0.0, 2.95, 0x468834],
+    [2.10, 4.45, 0.90, 2.25, 0x3e7d2e],
+    [-1.50, 4.55, 1.05, 2.20, 0x4a8f36],
+    [0.05, 4.45, -1.90, 2.25, 0x3c782c],
+  ];
+  for (const [lx, ly, lz, lr, col] of phoenixGreen) {
+    const s = new THREE.SphereGeometry(lr, 5, 3); s.scale(1.18, 0.34, 1.18); s.translate(lx, ly, lz);
+    ph.push(paint(s, col, (yy) => 0.38 + Math.max(0, yy - 3.6) * 0.12));
+  }
+  const phoenixBlooms: [number, number, number, number, number][] = [
+    [0.45, 5.45, 0.15, 2.05, 0xe83b24],
+    [2.15, 4.95, 0.90, 1.65, 0xf25822],
+    [-1.40, 5.05, 1.10, 1.60, 0xdf3220],
+    [0.15, 4.95, -1.85, 1.70, 0xf04c24],
+  ];
+  for (const [lx, ly, lz, lr, col] of phoenixBlooms) {
+    const s = new THREE.SphereGeometry(lr, 5, 3); s.scale(1.22, 0.36, 1.22); s.translate(lx, ly, lz);
+    ph.push(paint(s, col, (yy) => 0.44 + Math.max(0, yy - 3.8) * 0.14));
+  }
+  const phoenix = mergeGeometries(ph)!;
+  // 山林（相思树/马尾松双层柔化绿冠），轻面数
+  const fgs: THREE.BufferGeometry[] = [];
+  const ft = new THREE.CylinderGeometry(0.14, 0.22, 3.4, 4, 1, true); ft.translate(0, 1.7, 0); fgs.push(paint(ft, 0x4d4033, () => 0.08));
+  const fc1 = new THREE.SphereGeometry(2.45, 5, 3); fc1.scale(1.0, 0.85, 1.0); fc1.translate(0, 4.9, 0); fgs.push(paint(fc1, 0x2c5725, (yy) => 0.25 + Math.max(0, yy - 3) * 0.06));
+  const fc2 = new THREE.SphereGeometry(1.75, 5, 3); fc2.scale(1.0, 0.95, 1.0); fc2.translate(0.25, 6.7, -0.15); fgs.push(paint(fc2, 0x3b6e2d, (yy) => 0.32 + Math.max(0, yy - 3) * 0.06));
+  const forest = mergeGeometries(fgs)!;
+  // 滨海现代弧臂路灯（底座石墩 + 锥形金属杆 + 优雅弧形悬臂 + 流线灯罩 + 暖光玻璃）
+  const lg: THREE.BufferGeometry[] = [];
+  const base = new THREE.CylinderGeometry(0.15, 0.21, 0.72, 5, 1, false); base.translate(0, 0.36, 0); lg.push(paint(base, 0x4b5159, () => 0));
+  const pole = new THREE.CylinderGeometry(0.062, 0.11, 7.6, 5, 1, true); pole.translate(0, 4.5, 0); lg.push(paint(pole, 0x767d86, () => 0));
+  for (let s = 0; s < 3; s++) {
+    const a0 = (s / 3) * (Math.PI * 0.45), a1 = ((s + 1) / 3) * (Math.PI * 0.45), am = (a0 + a1) * 0.5;
+    const seg = new THREE.CylinderGeometry(0.048, 0.055, 0.72, 4, 1, true);
+    seg.rotateX(am);
+    seg.translate(0, 8.2 + Math.sin(am) * 0.45, (s + 0.5) * 0.58);
+    lg.push(paint(seg, 0x7a828c, () => 0));
+  }
+  const cowl = new THREE.BoxGeometry(0.36, 0.10, 0.78); cowl.translate(0, 8.38, 1.95); lg.push(paint(cowl, 0x4b535c, () => 0));
+  const head = new THREE.BoxGeometry(0.30, 0.09, 0.66); head.translate(0, 8.30, 1.95); lg.push(paint(head, 0xffdfa8, () => -1));
+  const lamp = mergeGeometries(lg)!;
+  // 远景轻量化树冠 LOD（> 460 m 自动切换，单株 18~28 面，削减 12x 远景植被三角面同时保持全岛浓密绿意）
+  const mkFar = (trunkH: number, trunkCol: number, crownY: number, rx: number, ry: number, crownCol: number, accentCol?: number) => {
+    const ps: THREE.BufferGeometry[] = [];
+    const tr = new THREE.CylinderGeometry(0.16, 0.24, trunkH, 4, 1, true); tr.translate(0, trunkH * 0.5, 0);
+    ps.push(paint(tr, trunkCol, (y) => (y / trunkH) * 0.18));
+    const cr = new THREE.OctahedronGeometry(rx, 0); cr.scale(1, ry / rx, 1); cr.translate(0, crownY, 0);
+    ps.push(paint(cr, crownCol, () => 0.45));
+    if (accentCol !== undefined) {
+      const ac = new THREE.OctahedronGeometry(rx * 0.72, 0); ac.scale(1.15, (ry * 0.45) / rx, 1.15); ac.translate(0.15, crownY + ry * 0.42, 0);
+      ps.push(paint(ac, accentCol, () => 0.55));
+    }
+    return mergeGeometries(ps)!;
+  };
+  const palmFar = mkFar(7.6, 0x73614d, 8.5, 3.1, 1.5, 0x43822c);
+  const broadFar = mkFar(3.2, 0x5c4c3d, 4.7, 3.2, 1.9, 0x3d752b);
+  const forestFar = mkFar(3.4, 0x4d4033, 5.4, 2.5, 2.3, 0x316027);
+  const phoenixFar = mkFar(3.4, 0x6a5c4e, 4.8, 3.3, 1.25, 0x438432, 0xec4823);
+  return { palm, broad, forest, phoenix, palmFar, broadFar, forestFar, phoenixFar, lamp };
+}
+
+interface TreeSlot { mesh: THREE.InstancedMesh; kind: number }
+interface Chunk { ck: number; lod: "near" | "far"; group: THREE.Group; state: "loading" | "ready"; casters?: THREE.Object3D[]; lampMesh?: THREE.Object3D; treeSlots?: TreeSlot[]; treeLod?: number }
+interface HlodSector { mesh: THREE.InstancedMesh; indices: number[] }
+
+export class Chunks {
+  group = new THREE.Group(); mats = makeMaterials(); geos = treeGeometries();
+  private sharedGeos = new Set<THREE.BufferGeometry>(Object.values(this.geos));
+  private nearTreeGeos = [this.geos.palm, this.geos.broad, this.geos.forest, this.geos.phoenix];
+  private farTreeGeos = [this.geos.palmFar, this.geos.broadFar, this.geos.forestFar, this.geos.phoenixFar];
+  stats = { near: 0, far: 0, pending: 0, tris: 0, lastBuildMs: 0, hlod: 0 };
+  private workers: Worker[] = []; private busy: number[] = []; private chunks = new Map<string, Chunk>(); private queue: { ck: number; lod: "near" | "far"; d: number }[] = [];
+  private reqId = 0; private readyCount = 0; private lastKey = "";
+  private hlodSectors: HlodSector[] = []; private hlodData: Float32Array | null = null; private hlodDirty = false; private hlodRequested = false;
+  private hlodBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+  private hlodTmpM = new THREE.Matrix4(); private hlodTmpQ = new THREE.Quaternion(); private hlodTmpS = new THREE.Vector3(); private hlodTmpP = new THREE.Vector3(); private hlodUp = new THREE.Vector3(0, 1, 0); private hlodCol = new THREE.Color();
+  constructor(private world: WorldData, private q: QualityPreset) {
+    // 单一零装箱极速 Worker（相比双 Worker 直接省去一份完整 18.3MB 城市包与 JS 堆内存）
+    const w = new Worker(new URL("./chunk.worker.ts", import.meta.url), { type: "module" });
+    w.onmessage = (e) => this.onMessage(0, e.data);
+    w.postMessage({ type: "init", base: CONFIG.dataBase, version: world.version, cacheDb: CONFIG.cacheDb, trees: world.city.trees, treeRows: world.city.treeRows, replaceZones: HERO_REPLACE_ZONES });
+    this.workers.push(w); this.busy.push(1);
+  }
+  setQuality(q: QualityPreset) { this.q = q; this.lastKey = ""; }
+  get ready() { return this.readyCount >= 1; }
+  nearReady(x: number, z: number) { const c = this.chunks.get(`n${this.ckOf(x, z)}`); return !!c && c.state === "ready"; }
+  private ckOf(x: number, z: number) { return Math.floor((z - OZ) / CH) * 30 + Math.floor((x - OX) / CH); }
+
+  update(cam: THREE.Vector3, px: number, pz: number) {
+    (this.mats.glow.uniforms.uPx.value as number) = 1; this.mats.glow.uniforms.uPx.value = window.innerHeight;
+    const key = `${Math.floor(px / 256)},${Math.floor(pz / 256)}`;
+    if (key !== this.lastKey) {
+      this.lastKey = key;
+      const want = new Map<string, { ck: number; lod: "near" | "far"; d: number }>();
+      const rr = Math.ceil(this.q.farRadius / CH) + 1, ccx = Math.floor((px - OX) / CH), ccz = Math.floor((pz - OZ) / CH);
+      for (let dz = -rr; dz <= rr; dz++) for (let dx = -rr; dx <= rr; dx++) {
+        const cx = ccx + dx, cz = ccz + dz; if (cx < 0 || cz < 0 || cx >= 30 || cz >= 30) continue;
+        const mx = Math.max(OX + cx * CH, Math.min(px, OX + (cx + 1) * CH)), mz = Math.max(OZ + cz * CH, Math.min(pz, OZ + (cz + 1) * CH)), d = Math.hypot(mx - px, mz - pz), ck = cz * 30 + cx;
+        if (d < this.q.nearRadius) want.set(`n${ck}`, { ck, lod: "near", d });
+        if (d < this.q.farRadius) want.set(`f${ck}`, { ck, lod: "far", d: d + 1500 });
+      }
+      for (const [k, c] of this.chunks) {
+        if (want.has(k)) continue;
+        const cx = c.ck % 30, cz = (c.ck / 30) | 0, mx = Math.max(OX + cx * CH, Math.min(px, OX + (cx + 1) * CH)), mz = Math.max(OZ + cz * CH, Math.min(pz, OZ + (cz + 1) * CH));
+        if (Math.hypot(mx - px, mz - pz) > (c.lod === "near" ? this.q.nearRadius : this.q.farRadius) * 1.12 + 120) { this.dispose(c); this.chunks.delete(k); }
+      }
+      this.queue = [...want.entries()].filter(([k]) => !this.chunks.has(k)).map(([, v]) => v).sort((a, b) => a.d - b.d);
+    }
+    for (let i = 0; i < this.workers.length; i++) {
+      while (this.busy[i] < 3 && this.queue.length) {
+        const job = this.queue.shift()!, k = (job.lod === "near" ? "n" : "f") + job.ck;
+        if (this.chunks.has(k)) continue;
+        this.chunks.set(k, { ck: job.ck, lod: job.lod, group: new THREE.Group(), state: "loading" });
+        this.busy[i]++;
+        this.workers[i].postMessage({ type: "build", id: ++this.reqId, ck: job.ck, lod: job.lod, opt: { treeDensity: this.q.treeDensity, forest: true } });
+      }
+    }
+    // 近景就绪的分块隐藏其远景低模，避免重复绘制
+    let near = 0, far = 0;
+    const shMaxBld = this.q.shadows && cam.y < 420 ? this.q.shadowRadius * 1.85 + 20 : -1;
+    const shMaxTree = this.q.shadows && cam.y < 140 ? Math.min(60, this.q.shadowRadius * 0.5) : -1;
+    for (const [k, c] of this.chunks) {
+      if (c.state !== "ready") continue;
+      if (c.lod === "far") { const n = this.chunks.get(`n${c.ck}`); c.group.visible = !(n && n.state === "ready"); far++; }
+      else {
+        near++;
+        const cx = c.ck % 30, cz = (c.ck / 30) | 0;
+        const mx = Math.max(OX + cx * CH, Math.min(cam.x, OX + (cx + 1) * CH)), mz = Math.max(OZ + cz * CH, Math.min(cam.z, OZ + (cz + 1) * CH));
+        const cd = Math.hypot(mx - cam.x, mz - cam.z);
+        if (c.lampMesh) c.lampMesh.visible = cd < 950;
+        // 2 级植被 LOD 切换：< 300 m 用精细椰叶/榕树/凤凰木，>= 300 m 无缝换轻量化远景冠体
+        if (c.treeSlots && c.treeSlots.length) {
+          const wantLod = cd < 300 ? 0 : 1;
+          if (c.treeLod !== wantLod) {
+            c.treeLod = wantLod;
+            const src = wantLod === 0 ? this.nearTreeGeos : this.farTreeGeos;
+            for (let t = 0; t < c.treeSlots.length; t++) c.treeSlots[t].mesh.geometry = src[c.treeSlots[t].kind];
+          }
+        }
+        if (c.casters) {
+          const castBld = shMaxBld > 0 && cd <= shMaxBld;
+          const castTree = shMaxTree > 0 && cd <= shMaxTree;
+          const stateKey = (castBld ? 2 : 0) | (castTree ? 1 : 0);
+          if (c.group.userData._sh !== stateKey) {
+            c.group.userData._sh = stateKey;
+            for (let i = 0; i < c.casters.length; i++) {
+              c.casters[i].castShadow = i === 0 ? castBld : castTree;
+            }
+          }
+        }
+      }
+    }
+    if (this.hlodDirty && this.hlodSectors.length && this.hlodData) {
+      this.hlodDirty = false;
+      this.syncHlodVisibility();
+    }
+    this.stats.near = near; this.stats.far = far; this.stats.pending = this.queue.length + this.busy.reduce((a, b) => a + b, 0);
+  }
+
+  private dispose(c: Chunk) {
+    this.group.remove(c.group);
+    c.group.traverse((o) => { const m = o as THREE.Mesh; if (m.geometry && !this.sharedGeos.has(m.geometry)) m.geometry.dispose(); if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).dispose(); });
+    this.hlodDirty = true;
+  }
+
+  private syncHlodVisibility() {
+    if (!this.hlodSectors.length || !this.hlodData) return;
+    const d = this.hlodData;
+    let shown = 0;
+    for (let s = 0; s < this.hlodSectors.length; s++) {
+      const sec = this.hlodSectors[s], mesh = sec.mesh, idxs = sec.indices;
+      let k = 0;
+      for (let j = 0; j < idxs.length; j++) {
+        const o = idxs[j] * 11, ck = d[o + 7] | 0;
+        const n = this.chunks.get(`n${ck}`), f = this.chunks.get(`f${ck}`);
+        if ((n && n.state === "ready") || (f && f.state === "ready")) continue;
+        const h = d[o + 4];
+        this.hlodTmpP.set(d[o], d[o + 1] + h * 0.5, d[o + 2]);
+        this.hlodTmpQ.setFromAxisAngle(this.hlodUp, d[o + 6]);
+        this.hlodTmpS.set(d[o + 3], h, d[o + 5]);
+        this.hlodTmpM.compose(this.hlodTmpP, this.hlodTmpQ, this.hlodTmpS);
+        mesh.setMatrixAt(k, this.hlodTmpM);
+        this.hlodCol.setRGB(d[o + 8], d[o + 9], d[o + 10]);
+        mesh.setColorAt(k, this.hlodCol);
+        k++;
+      }
+      mesh.count = k;
+      mesh.visible = k > 0;
+      if (k > 0) {
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      }
+      shown += k;
+    }
+    this.stats.hlod = shown;
+  }
+
+  private onMessage(wi: number, m: any) {
+    if (m.type === "ready") {
+      this.busy[wi] = 0; this.readyCount++;
+      if (!this.hlodRequested) { this.hlodRequested = true; this.workers[wi].postMessage({ type: "skyline" }); }
+      return;
+    }
+    if (m.type === "skyline") {
+      const d: Float32Array = m.data, count = d.length / 11;
+      if (count > 0) {
+        // 按 4x4 空间扇区拆分天际线 HLOD，每个扇区带精确包围球并开启硬件视锥剔除 + 紧凑 count（消除背后与被遮盖塔楼顶点开销）
+        const buckets: number[][] = Array.from({ length: 16 }, () => []);
+        const bounds = Array.from({ length: 16 }, () => [1e9, -1e9, 1e9, -1e9, 1e9, -1e9]);
+        for (let i = 0; i < count; i++) {
+          const o = i * 11;
+          const sx = Math.max(0, Math.min(3, Math.floor(((d[o] - OX) / 61440) * 4)));
+          const sz = Math.max(0, Math.min(3, Math.floor(((d[o + 2] - OZ) / 61440) * 4)));
+          const si = sz * 4 + sx;
+          buckets[si].push(i);
+          const b = bounds[si];
+          const x = d[o], y0 = d[o + 1], z = d[o + 2], h = d[o + 4];
+          if (x < b[0]) b[0] = x; if (x > b[1]) b[1] = x;
+          if (y0 < b[2]) b[2] = y0; if (y0 + h > b[3]) b[3] = y0 + h;
+          if (z < b[4]) b[4] = z; if (z > b[5]) b[5] = z;
+        }
+        this.hlodSectors = [];
+        for (let si = 0; si < 16; si++) {
+          const idxs = buckets[si];
+          if (!idxs.length) continue;
+          const mesh = new THREE.InstancedMesh(this.hlodBoxGeo, this.mats.hlod, idxs.length);
+          const b = bounds[si];
+          const cx = (b[0] + b[1]) * 0.5, cy = (b[2] + b[3]) * 0.5, cz = (b[4] + b[5]) * 0.5;
+          const rad = Math.hypot(b[1] - b[0], b[3] - b[2], b[5] - b[4]) * 0.5 + 80;
+          mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, cy, cz), rad);
+          mesh.frustumCulled = true; mesh.castShadow = false; mesh.receiveShadow = false;
+          mesh.count = 0;
+          this.hlodSectors.push({ mesh, indices: idxs });
+          this.group.add(mesh);
+        }
+        this.hlodData = d; this.hlodDirty = true;
+      }
+      return;
+    }
+    this.busy[wi] = Math.max(0, this.busy[wi] - 1);
+    const key = (m.lod === "near" ? "n" : "f") + m.ck, c = this.chunks.get(key);
+    if (!c) return;
+    if (m.type === "error") { console.error("chunk build failed", m.ck, m.error); c.state = "ready"; return; }
+    this.stats.lastBuildMs = m.ms;
+    const cx = m.ck % 30, cz = (m.ck / 30) | 0, center = new THREE.Vector3(OX + (cx + 0.5) * CH, 60, OZ + (cz + 0.5) * CH);
+    const mk = (d: any, mat: THREE.Material, attrs: [string, number][]) => {
+      if (!d.index.length) return null;
+      const g = new THREE.BufferGeometry();
+      for (const [n, sz] of attrs) g.setAttribute(n, new THREE.BufferAttribute(d[n], sz));
+      g.setIndex(new THREE.BufferAttribute(d.index, 1)); g.computeBoundingSphere();
+      const mesh = new THREE.Mesh(g, mat); c.group.add(mesh); return mesh;
+    };
+    const bm = mk(m.bld, this.mats.bld, [["position", 3], ["normal", 3], ["color", 3], ["fac", 3]]);
+    const casters: THREE.Object3D[] = [];
+    if (bm && m.lod === "near") { bm.castShadow = false; casters.push(bm); }
+    if (m.lod === "near") {
+      const r = mk(m.road, this.mats.road, [["position", 3], ["uv", 2], ["attr", 3]]); if (r) r.renderOrder = 1;
+      const t: Float32Array = m.trees, counts = [0, 0, 0, 0];
+      for (let i = 0; i < t.length; i += 6) counts[t[i + 5]]++;
+      const gs = this.nearTreeGeos, im = counts.map((n, k) => (n ? new THREE.InstancedMesh(gs[k], this.mats.tree, n) : null)), idx = [0, 0, 0, 0];
+      const mat = new THREE.Matrix4(), qt = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), sc = new THREE.Vector3(), ps = new THREE.Vector3();
+      for (let i = 0; i < t.length; i += 6) { const k = t[i + 5]; qt.setFromAxisAngle(up, t[i + 4]); sc.setScalar(t[i + 3]); ps.set(t[i], t[i + 1], t[i + 2]); mat.compose(ps, qt, sc); im[k]!.setMatrixAt(idx[k]++, mat); }
+      const treeSlots: TreeSlot[] = [];
+      for (let k = 0; k < im.length; k++) {
+        const o = im[k];
+        if (o) { o.boundingSphere = new THREE.Sphere(center, 1700); o.frustumCulled = true; o.castShadow = false; casters.push(o); treeSlots.push({ mesh: o, kind: k }); c.group.add(o); }
+      }
+      c.treeSlots = treeSlots; c.treeLod = 0;
+      const l: Float32Array = m.lamps, nl = l.length / 5;
+      if (nl) {
+        const lm = new THREE.InstancedMesh(this.geos.lamp, this.mats.tree, nl), gp = new Float32Array(nl * 3), gc = new Float32Array(nl * 3);
+        for (let i = 0; i < nl; i++) {
+          qt.setFromAxisAngle(up, Math.atan2(l[i * 5 + 3], l[i * 5 + 4])); sc.setScalar(1); ps.set(l[i * 5], l[i * 5 + 1], l[i * 5 + 2]); mat.compose(ps, qt, sc); lm.setMatrixAt(i, mat);
+          gp[i * 3] = l[i * 5] + l[i * 5 + 3] * 1.95; gp[i * 3 + 1] = l[i * 5 + 1] + 8.25; gp[i * 3 + 2] = l[i * 5 + 2] + l[i * 5 + 4] * 1.95; gc[i * 3] = 1; gc[i * 3 + 1] = 0.76; gc[i * 3 + 2] = 0.44;
+        }
+        lm.boundingSphere = new THREE.Sphere(center, 1700); lm.castShadow = false; c.lampMesh = lm; c.group.add(lm);
+        const pg = new THREE.BufferGeometry(); pg.setAttribute("position", new THREE.BufferAttribute(gp, 3)); pg.setAttribute("gcol", new THREE.BufferAttribute(gc, 3)); pg.boundingSphere = new THREE.Sphere(center, 1700);
+        const pts = new THREE.Points(pg, this.mats.glow); pts.renderOrder = 8; c.group.add(pts);
+      }
+      c.casters = casters;
+    }
+    c.state = "ready"; this.group.add(c.group); this.hlodDirty = true;
+  }
+}

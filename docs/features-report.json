@@ -1,0 +1,445 @@
+{
+ "ranAt": "2026-12-05T04:05:06.696Z",
+ "url": "http://127.0.0.1:4173/",
+ "pass": 8,
+ "total": 8,
+ "results": [
+  {
+   "id": "fly.keys",
+   "name": "F4 起飞 → WASD / Space / Shift 飞行 → F4 降落（真实键盘）",
+   "ok": true,
+   "sec": 14,
+   "detail": {
+    "takeoff": {
+     "active": true,
+     "locked": true,
+     "label": "自由飞行 · 离地 8 m"
+    },
+    "prompt": "自由飞行　40 m/s（滚轮 / 1–4 调速，Shift ×3）· Space 升 · C 降 · F4 就地降落 · M 地图瞬移",
+    "altAfterSpace": 65,
+    "flown": 1661,
+    "tier": 2,
+    "altAfterC": 2,
+    "shot": "feature-fly-aerial.jpg",
+    "landed": {
+     "active": false,
+     "locked": false,
+     "x": 1900,
+     "y": 201.28203125000002,
+     "z": 6900,
+     "ground": 201.28203125000002,
+     "d": "siming",
+     "inBld": false,
+     "visible": true
+    },
+    "walkAfterLanding": 2.7
+   }
+  },
+  {
+   "id": "fly.sea",
+   "name": "海面上空降落 → 自动吸附最近陆地；全市六区一岛飞行降落",
+   "ok": true,
+   "sec": 3,
+   "detail": {
+    "spots": [
+     {
+      "k": "zhongshan_road",
+      "name": "中山路步行街",
+      "ok": true,
+      "d": "siming",
+      "want": "siming",
+      "off": 0,
+      "h": 15.6,
+      "y": 15.6
+     },
+     {
+      "k": "wuyuan_bay",
+      "name": "五缘湾",
+      "ok": true,
+      "d": "huli",
+      "want": "huli",
+      "off": 233,
+      "h": 3,
+      "y": 3
+     },
+     {
+      "k": "jimei_school_village",
+      "name": "集美学村",
+      "ok": true,
+      "d": "jimei",
+      "want": "jimei",
+      "off": 9,
+      "h": 7.6,
+      "y": 7.6
+     },
+     {
+      "k": "haicang_bay_park",
+      "name": "海沧湾公园",
+      "ok": true,
+      "d": "haicang",
+      "want": "haicang",
+      "off": 0,
+      "h": 3,
+      "y": 3
+     },
+     {
+      "k": "tongan_old_town",
+      "name": "同安老城区",
+      "ok": true,
+      "d": "tongan",
+      "want": "tongan",
+      "off": 0,
+      "h": 12.7,
+      "y": 12.7
+     },
+     {
+      "k": "xiangan_new_town",
+      "name": "翔安新城",
+      "ok": true,
+      "d": "xiangan",
+      "want": "xiangan",
+      "off": 0,
+      "h": 16.5,
+      "y": 16.5
+     },
+     {
+      "k": "sunlight_rock",
+      "name": "日光岩",
+      "ok": true,
+      "d": "gulangyu",
+      "want": "gulangyu",
+      "off": 0,
+      "h": 47.6,
+      "y": 47.6
+     },
+     {
+      "k": "dadeng",
+      "name": "大嶝岛",
+      "ok": true,
+      "d": "xiangan",
+      "want": "xiangan",
+      "off": 0,
+      "h": 16.4,
+      "y": 16.4
+     }
+    ],
+    "sea": {
+     "x": -3000,
+     "z": 9150,
+     "h": -4.1375
+    },
+    "seaLanding": {
+     "active": false,
+     "x": -3031,
+     "z": 8781,
+     "h": 1.4,
+     "moved": 370,
+     "d": "gulangyu"
+    }
+   }
+  },
+  {
+   "id": "fly.map",
+   "name": "地图面板：选点 → 瞬移到此处 / 飞到上空；流程中禁用",
+   "ok": true,
+   "sec": 7,
+   "detail": {
+    "selected": "厦门北站",
+    "buttons": [
+     "设为导航目的地",
+     "打车前往 ¥93（约 47 分）",
+     "⚡ 瞬移到此处",
+     "🛸 飞到上空俯瞰"
+    ],
+    "warp": {
+     "d": "jimei",
+     "off": 37,
+     "panel": null,
+     "hour": 15.02697416666646,
+     "money": 300
+    },
+    "flyWarp": {
+     "res": "ok",
+     "off": 0,
+     "active": true
+    },
+    "blocked": {
+     "metro": "请先离开地铁站。",
+     "takeoff": false,
+     "after": null
+    }
+   }
+  },
+  {
+   "id": "share.docks",
+   "name": "停放点由真实数据派生：数量 / 分区 / 落点合法性",
+   "ok": true,
+   "sec": 0,
+   "detail": {
+    "total": 437,
+    "by": {
+     "jimei": 73,
+     "huli": 97,
+     "siming": 131,
+     "haicang": 60,
+     "xiangan": 54,
+     "tongan": 22
+    },
+    "src": {
+     "地铁站": 77,
+     "地标": 21,
+     "POI": 339
+    },
+    "sea": 0,
+    "inBld": 0,
+    "farRoad": 0,
+    "onRoad": 0,
+    "maxSnap": 9.9,
+    "minGap": 280,
+    "sample": [
+     {
+      "name": "岩内地铁站",
+      "src": "地铁站 · 吸附到次干道旁",
+      "d": "jimei",
+      "ll": [
+       118.06494,
+       24.64603
+      ]
+     },
+     {
+      "name": "天水路地铁站",
+      "src": "地铁站 · 吸附到天水路旁",
+      "d": "jimei",
+      "ll": [
+       118.06125,
+       24.62881
+      ]
+     },
+     {
+      "name": "集美软件园地铁站",
+      "src": "地铁站 · 吸附到居住区道路旁",
+      "d": "jimei",
+      "ll": [
+       118.04343,
+       24.61663
+      ]
+     },
+     {
+      "name": "诚毅广场地铁站",
+      "src": "地铁站 · 吸附到居住区道路旁",
+      "d": "jimei",
+      "ll": [
+       118.04932,
+       24.6058
+      ]
+     },
+     {
+      "name": "官任地铁站",
+      "src": "地铁站 · 吸附到居住区道路旁",
+      "d": "jimei",
+      "ll": [
+       118.05365,
+       24.59587
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "share.bike",
+   "name": "共享单车：E 扫码解锁 → 骑到另一停放点 → E 还车结算（真实键盘）",
+   "ok": true,
+   "sec": 8,
+   "detail": {
+    "docks": {
+     "a": {
+      "id": 82,
+      "name": "曾厝垵",
+      "src": "地标 · 吸附到内部道路旁"
+     },
+     "b": {
+      "id": 376,
+      "name": "小白鹭艺术中心",
+      "x": 1542.4343516133056,
+      "z": 9804.155123348713
+     },
+     "gap": 550
+    },
+    "prompt": "E 扫码解锁共享单车（¥1.5 含 15 分钟，之后每 15 分钟 ¥1.5）",
+    "unlocked": {
+     "rental": true,
+     "kind": "bicycle",
+     "name": "共享单车",
+     "shared": true,
+     "status": "共享单车 · 1 分钟 · 0 m · 约 ¥1.5",
+     "hudVehicle": "共享单车"
+    },
+    "manualRide": {
+     "odo": 8.4,
+     "speed": 5.5
+    },
+    "returnPrompt": "E 还车并结算（曾厝垵 停放点 · 已用 2 分钟，约 ¥1.5）",
+    "returned": {
+     "rental": false,
+     "current": null,
+     "money": 298.5,
+     "log": {
+      "time": "15:03",
+      "text": "共享单车：曾厝垵 出发，15:01–15:03，骑行 0.0 km / 3 分钟",
+      "fee": 1.5
+     },
+     "shared": 1,
+     "left": 0
+    }
+   }
+  },
+  {
+   "id": "share.ebike",
+   "name": "共享电动车：解锁 → 骑出停放点 → 下车 F 锁车（调度费）；离开自动结算；鼓浪屿 / 台风限制",
+   "ok": true,
+   "sec": 23,
+   "detail": {
+    "prompt": "E 扫码解锁共享电动车（¥2.5 含 10 分钟，之后每 5 分钟 ¥1）",
+    "typhoonBlocked": true,
+    "unlocked": {
+     "kind": "ebike",
+     "name": "共享电动车",
+     "batt": 56,
+     "hudBatt": 56
+    },
+    "lockPrompt": "F 锁车还车（不在停放点，加收调度费 ¥5）· 已用 17 分钟　|　E 骑上共享电动车",
+    "locked": {
+     "rental": false,
+     "money": 290.5,
+     "log": {
+      "time": "15:18",
+      "text": "共享电动车：源古历史博物馆 出发，15:01–15:18，骑行 0.2 km / 17 分钟，未停入停放点加收调度费 ¥5",
+      "fee": 9.5
+     }
+    },
+    "autoLock": {
+     "rental": false,
+     "text": "共享单车：源古历史博物馆 出发，15:18–15:18，骑行 0.0 km / 1 分钟",
+     "shared": 0
+    },
+    "fees": {
+     "bike5": 1.5,
+     "bike16": 3,
+     "bike45": 4.5,
+     "eb5": 2.5,
+     "eb21": 5.5,
+     "gulangyuDocks": 0
+    }
+   }
+  },
+  {
+   "id": "music.synth",
+   "name": "程序化曲目：播放 / K 暂停 / L 切歌 / 自动选曲（真实键盘）",
+   "ok": true,
+   "sec": 42,
+   "detail": {
+    "start": {
+     "state": "running",
+     "mode": "auto",
+     "track": "coast",
+     "title": "♪ 环岛路日光",
+     "scheduled": 358
+    },
+    "stepsIn2s": 13,
+    "peak": 159,
+    "hud": "♪ 环岛路日光",
+    "paused": {
+     "added": 0,
+     "title": "♪ 环岛路日光（暂停）"
+    },
+    "cycle": [
+     "golden:manual",
+     "night:manual",
+     "piano:manual",
+     "rain:manual",
+     "coast:manual"
+    ],
+    "tracks": {
+     "coast": {
+      "steps": 25,
+      "peak": 160
+     },
+     "golden": {
+      "steps": 20,
+      "peak": 174
+     },
+     "night": {
+      "steps": 27,
+      "peak": 183
+     },
+     "piano": {
+      "steps": 17,
+      "peak": 188
+     },
+     "rain": {
+      "steps": 15,
+      "peak": 213
+     }
+    },
+    "auto": {
+     "noon": "coast",
+     "golden": "golden",
+     "night": "night",
+     "rain": "rain",
+     "gulangyu": "piano",
+     "switchedTo": "piano"
+    },
+    "errors": 0
+   }
+  },
+  {
+   "id": "music.local",
+   "name": "本地音乐：通过文件选择框添加 → 播放 / 自动下一首 / 移除 → 刷新后从 IndexedDB 恢复",
+   "ok": true,
+   "sec": 13,
+   "detail": {
+    "added": {
+     "n": 2,
+     "names": [
+      "01 测试音 A",
+      "02 测试音 B"
+     ],
+     "mode": "local",
+     "idx": 0,
+     "t": 1.183652,
+     "paused": false,
+     "title": "♪ 01 测试音 A"
+    },
+    "autoNext": {
+     "idx": 1,
+     "t": 0.308212,
+     "title": "♪ 02 测试音 B"
+    },
+    "kToggle": [
+     true,
+     false
+    ],
+    "afterL": 0,
+    "restored": {
+     "n": 2,
+     "names": [
+      "01 测试音 A",
+      "02 测试音 B"
+     ],
+     "mode": "local"
+    },
+    "resumed": {
+     "paused": false,
+     "t": 0.301859,
+     "idx": 0
+    },
+    "removed": {
+     "one": 1,
+     "zero": 0,
+     "mode": "auto"
+    }
+   }
+  }
+ ],
+ "console": []
+}

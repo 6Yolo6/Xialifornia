@@ -1,0 +1,15 @@
+node_modules/
+dist/
+dist-single/
+tools/.venv/
+__pycache__/
+*.pyc
+data/osm/*.pbf
+data/terrain/tiles/
+data/terrain/*.npy
+data/processed/*.pkl
+data/processed/*.npy
+frontend/public/data/
+test-results/
+.vite/
+release/

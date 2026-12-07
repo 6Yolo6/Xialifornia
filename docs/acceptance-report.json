@@ -1,0 +1,2799 @@
+{
+ "generatedAt": "2026-11-30T12:10:49.615Z",
+ "quality": "high",
+ "viewport": "1600x900",
+ "env": {
+  "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001636) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+  "osm": {
+   "file": "fujian-latest.osm.pbf",
+   "source": "https://download.geofabrik.de/asia/china/fujian.html",
+   "replicationTimestamp": "2026-11-24T21:21:23Z",
+   "replicationSequence": "856",
+   "license": "ODbL 1.0",
+   "attribution": "© OpenStreetMap contributors"
+  }
+ },
+ "filter": [],
+ "passed": 13,
+ "total": 13,
+ "results": [
+  {
+   "id": "drive",
+   "name": "1. 思明区 → 湖里区（驾车）",
+   "pass": true,
+   "details": {
+    "routeKm": 17.71,
+    "districts": [
+     "siming",
+     "huli"
+    ],
+    "odoKm": 17.64,
+    "bridges": [
+     "环岛干道",
+     "内部道路"
+    ],
+    "tunnels": [
+     "曾山隧道",
+     "金山寨隧道",
+     "快速路",
+     "环岛干道",
+     "主干道"
+    ],
+    "maxKmh": 106,
+    "minY": 3.3,
+    "blocked": {},
+    "roads": [
+     "环岛干道",
+     "快速路",
+     "环岛南路",
+     "金山寨隧道",
+     "内部道路",
+     "曾山隧道",
+     "龙虎山路",
+     "次干道"
+    ],
+    "to": {
+     "x": 7495.7,
+     "y": 7.9,
+     "z": -872.2,
+     "d": "huli"
+    },
+    "from": {
+     "x": -19.3,
+     "y": 12.3,
+     "z": 9507.1,
+     "d": "siming"
+    }
+   },
+   "shots": [
+    "accept-01-siming-to-huli.jpg"
+   ],
+   "error": null,
+   "seconds": 177,
+   "pageErrors": []
+  },
+  {
+   "id": "bridge",
+   "name": "2. 厦门岛 → 集美（跨海）",
+   "pass": true,
+   "details": {
+    "routeKm": 9.35,
+    "districts": [
+     "huli",
+     "jimei"
+    ],
+    "odoKm": 9.46,
+    "bridges": [
+     "嘉禾路",
+     "嘉禾路 Jiahe Road",
+     "Jiahe Road",
+     "厦门大桥",
+     "快速路",
+     "次干道"
+    ],
+    "tunnels": [],
+    "maxKmh": 106,
+    "minY": 2.2,
+    "blocked": {
+     "该道路禁止机动车通行": 3
+    },
+    "roads": [
+     "主干道",
+     "嘉禾路",
+     "厦门大桥",
+     "海堤路",
+     "次干道",
+     "快速路",
+     "嘉禾路 Jiahe Road",
+     "Jiahe Road"
+    ],
+    "to": {
+     "x": -1168.5,
+     "y": 6.6,
+     "z": -5057.4,
+     "d": "jimei"
+    },
+    "from": {
+     "x": 2145.2,
+     "y": 17.9,
+     "z": 1815.9,
+     "d": "huli"
+    }
+   },
+   "shots": [
+    "accept-02-bridge-to-jimei.jpg",
+    "accept-02-jimei-arrival.jpg"
+   ],
+   "error": null,
+   "seconds": 135,
+   "pageErrors": []
+  },
+  {
+   "id": "ferry",
+   "name": "3. 轮渡 → 鼓浪屿",
+   "pass": true,
+   "details": {
+    "terminal": "东渡客运码头",
+    "routes": [
+     {
+      "id": "dongdu_sanqiutian",
+      "from": "东渡客运码头",
+      "to": "三丘田码头",
+      "dFrom": 0,
+      "dTo": 0,
+      "lengthM": 3634,
+      "estimated": true
+     },
+     {
+      "id": "dongdu_neicuoao",
+      "from": "东渡客运码头",
+      "to": "内厝澳码头",
+      "dFrom": 14,
+      "dTo": 0,
+      "lengthM": 4302,
+      "estimated": false
+     },
+     {
+      "id": "lundu_sanqiutian",
+      "from": "厦门轮渡码头",
+      "to": "三丘田码头",
+      "dFrom": 0,
+      "dTo": 19,
+      "lengthM": 583,
+      "estimated": false
+     },
+     {
+      "id": "first_neicuoao",
+      "from": "第一码头",
+      "to": "内厝澳码头",
+      "dFrom": 0,
+      "dTo": 0,
+      "lengthM": 2309,
+      "estimated": false
+     },
+     {
+      "id": "songyu_neicuoao",
+      "from": "嵩屿客运码头",
+      "to": "内厝澳码头",
+      "dFrom": 0,
+      "dTo": 0,
+      "lengthM": 1464,
+      "estimated": false
+     },
+     {
+      "id": "first_songyu",
+      "from": "第一码头",
+      "to": "嵩屿客运码头",
+      "dFrom": 374,
+      "dTo": 9,
+      "lengthM": 2403,
+      "estimated": false
+     },
+     {
+      "id": "lundu_piano",
+      "from": "厦门轮渡码头",
+      "to": "钢琴码头",
+      "dFrom": 16,
+      "dTo": 0,
+      "lengthM": 979,
+      "estimated": false
+     },
+     {
+      "id": "dadeng_xiaodeng",
+      "from": "大嶝码头",
+      "to": "小嶝码头",
+      "dFrom": 0,
+      "dTo": 0,
+      "lengthM": 5030,
+      "estimated": false
+     }
+    ],
+    "board": [
+     {
+      "id": "dongdu_sanqiutian",
+      "dest": "三丘田码头",
+      "next": "10:30",
+      "source": "official_snapshot"
+     },
+     {
+      "id": "dongdu_neicuoao",
+      "dest": "内厝澳码头",
+      "next": "11:10",
+      "source": "official_snapshot"
+     }
+    ],
+    "arrival": {
+     "pos": {
+      "x": -3524.5,
+      "y": 2.4,
+      "z": 7417.3,
+      "d": "gulangyu"
+     },
+     "dTerminal": 5,
+     "ferry": 1,
+     "paid": 0,
+     "carOnIsland": false,
+     "moneySpent": 0,
+     "hour": 10.834018021387125
+    },
+    "fare": 35,
+    "walkedTo": {
+     "x": -3369.3,
+     "y": 10.4,
+     "z": 8065.4,
+     "d": "gulangyu"
+    }
+   },
+   "shots": [
+    "accept-03-ferry-terminal.jpg",
+    "accept-03-ferry-sailing.jpg",
+    "accept-03-gulangyu-arrival.jpg",
+    "accept-03-gulangyu-longtou.jpg"
+   ],
+   "error": null,
+   "seconds": 111,
+   "pageErrors": []
+  },
+  {
+   "id": "sunset",
+   "name": "4. 环岛路日落",
+   "pass": true,
+   "details": {
+    "daySamples": [
+     {
+      "h": 5.6,
+      "el": -12.5,
+      "az": 107.4,
+      "scene": "城市夜景",
+      "rgb": [
+       133,
+       101,
+       146
+      ]
+     },
+     {
+      "h": 6.6,
+      "el": 0.7,
+      "az": 113.2,
+      "scene": "金色日出",
+      "rgb": [
+       152,
+       130,
+       141
+      ]
+     },
+     {
+      "h": 9,
+      "el": 27.8,
+      "az": 133.2,
+      "scene": "上午晴空",
+      "rgb": [
+       146,
+       164,
+       190
+      ]
+     },
+     {
+      "h": 12.2,
+      "el": 44.4,
+      "az": 185.6,
+      "scene": "午后暖光",
+      "rgb": [
+       136,
+       160,
+       190
+      ]
+     },
+     {
+      "h": 15.5,
+      "el": 20.7,
+      "az": 233.7,
+      "scene": "午后暖光",
+      "rgb": [
+       142,
+       169,
+       202
+      ]
+     },
+     {
+      "h": 17,
+      "el": 3.3,
+      "az": 245.3,
+      "scene": "黄金时刻",
+      "rgb": [
+       166,
+       151,
+       168
+      ]
+     },
+     {
+      "h": 17.6,
+      "el": -4.5,
+      "az": 249,
+      "scene": "粉紫晚霞",
+      "rgb": [
+       187,
+       134,
+       156
+      ]
+     },
+     {
+      "h": 18.4,
+      "el": -14.9,
+      "az": 253.4,
+      "scene": "城市夜景",
+      "rgb": [
+       132,
+       84,
+       107
+      ]
+     },
+     {
+      "h": 21,
+      "el": -49.7,
+      "az": 265.9,
+      "scene": "城市夜景",
+      "rgb": [
+       32,
+       31,
+       43
+      ]
+     }
+    ],
+    "sunsetWatch": {
+     "hour": 16.72841065141982,
+     "el": 6.504346816158795,
+     "az": 243.47056393569073,
+     "sunset": 17.309463739913927,
+     "date": "2026-11-26"
+    },
+    "spots": [
+     {
+      "key": "baicheng",
+      "name": "白城沙滩",
+      "sunset": 17.31214636679589,
+      "azSet": 247,
+      "seaward": 204,
+      "setOverSea": true,
+      "riseOverSea": false
+     },
+     {
+      "key": "huandao_road",
+      "name": "环岛路",
+      "sunset": 17.31127398475308,
+      "azSet": 247,
+      "seaward": 195,
+      "setOverSea": true,
+      "riseOverSea": false
+     },
+     {
+      "key": "zengcuoan",
+      "name": "曾厝垵",
+      "sunset": 17.311036972605663,
+      "azSet": 247,
+      "seaward": 204,
+      "setOverSea": true,
+      "riseOverSea": false
+     },
+     {
+      "key": "huangcuo",
+      "name": "黄厝沙滩",
+      "sunset": 17.308040271559236,
+      "azSet": 247,
+      "seaward": 144,
+      "setOverSea": false,
+      "riseOverSea": true
+     },
+     {
+      "key": "yefengzhai",
+      "name": "椰风寨",
+      "sunset": 17.307344641760793,
+      "azSet": 247,
+      "seaward": 143,
+      "setOverSea": false,
+      "riseOverSea": true
+     },
+     {
+      "key": "guanyinshan",
+      "name": "观音山",
+      "sunset": 17.30364407268733,
+      "azSet": 247,
+      "seaward": 88,
+      "setOverSea": false,
+      "riseOverSea": true
+     },
+     {
+      "key": "wuyuan_bay",
+      "name": "五缘湾",
+      "sunset": 17.304314999563815,
+      "azSet": 247,
+      "seaward": 9,
+      "setOverSea": false,
+      "riseOverSea": false
+     },
+     {
+      "key": "haicang_bay_park",
+      "name": "海沧湾",
+      "sunset": 17.315088914222834,
+      "azSet": 247,
+      "seaward": 143,
+      "setOverSea": false,
+      "riseOverSea": true
+     },
+     {
+      "key": "xinglin_bay",
+      "name": "杏林湾",
+      "sunset": 17.308742280575242,
+      "azSet": 247,
+      "seaward": 189,
+      "setOverSea": true,
+      "riseOverSea": true
+     },
+     {
+      "key": "dadeng",
+      "name": "大嶝岛海岸",
+      "sunset": 17.294125545352138,
+      "azSet": 247,
+      "seaward": 232,
+      "setOverSea": true,
+      "riseOverSea": false
+     }
+    ],
+    "ebikeRide": {
+     "km": 6.45,
+     "roads": [
+      "环岛南路",
+      "自行车道",
+      "步行道",
+      "环岛东路",
+      "居住区道路",
+      "内部道路",
+      "主干道"
+     ],
+     "maxKmh": 37
+    }
+   },
+   "shots": [
+    "accept-04-huandao-sunset.jpg",
+    "accept-04-huandao-ebike.jpg"
+   ],
+   "error": null,
+   "seconds": 203,
+   "pageErrors": []
+  },
+  {
+   "id": "weather",
+   "name": "5. 台风后火烧云 / 天气切换",
+   "pass": true,
+   "details": {
+    "presets": {
+     "clear": {
+      "hour": 12.03,
+      "el": 44.5,
+      "wind": 3.5,
+      "rain": 0,
+      "wave": 0.4,
+      "wet": 0,
+      "cloud": 0.1,
+      "ferrySuspended": false,
+      "outdoorSuspended": false,
+      "scene": "午后暖光",
+      "rgb": [
+       134,
+       161,
+       193
+      ]
+     },
+     "overcast": {
+      "hour": 12.06,
+      "el": 44.5,
+      "wind": 5,
+      "rain": 0,
+      "wave": 0.6,
+      "wet": 0,
+      "cloud": 0.95,
+      "ferrySuspended": false,
+      "outdoorSuspended": false,
+      "scene": "午后暖光",
+      "rgb": [
+       162,
+       164,
+       171
+      ]
+     },
+     "rainstorm": {
+      "hour": 12.08,
+      "el": 44.5,
+      "wind": 10,
+      "rain": 0.9,
+      "wave": 1.3,
+      "wet": 1,
+      "cloud": 1,
+      "ferrySuspended": false,
+      "outdoorSuspended": false,
+      "scene": "午后暖光",
+      "rgb": [
+       135,
+       135,
+       139
+      ]
+     },
+     "thunder": {
+      "hour": 12.1,
+      "el": 44.5,
+      "wind": 13,
+      "rain": 1,
+      "wave": 1.7,
+      "wet": 1,
+      "cloud": 1,
+      "ferrySuspended": false,
+      "outdoorSuspended": false,
+      "scene": "午后暖光",
+      "rgb": [
+       150,
+       150,
+       152
+      ]
+     },
+     "typhoon": {
+      "hour": 12.13,
+      "el": 44.5,
+      "wind": 31,
+      "rain": 1,
+      "wave": 3.8,
+      "wet": 1,
+      "cloud": 1,
+      "ferrySuspended": true,
+      "outdoorSuspended": true,
+      "scene": "午后暖光",
+      "rgb": [
+       157,
+       156,
+       156
+      ]
+     },
+     "golden": {
+      "hour": 16.92,
+      "el": 4.2,
+      "wind": 3.5,
+      "rain": 0,
+      "wave": 0.4,
+      "wet": 0,
+      "cloud": 0.34,
+      "ferrySuspended": false,
+      "outdoorSuspended": false,
+      "scene": "黄金时刻",
+      "rgb": [
+       175,
+       155,
+       161
+      ]
+     },
+     "peach": {
+      "hour": 17.31,
+      "el": -0.9,
+      "wind": 3.5,
+      "rain": 0,
+      "wave": 0.4,
+      "wet": 0,
+      "cloud": 0.5,
+      "ferrySuspended": false,
+      "outdoorSuspended": false,
+      "scene": "粉紫晚霞",
+      "rgb": [
+       193,
+       146,
+       158
+      ]
+     },
+     "purple": {
+      "hour": 17.7,
+      "el": -5.8,
+      "wind": 3.5,
+      "rain": 0,
+      "wave": 0.4,
+      "wet": 0,
+      "cloud": 0.3,
+      "ferrySuspended": false,
+      "outdoorSuspended": false,
+      "scene": "粉紫晚霞",
+      "rgb": [
+       179,
+       118,
+       166
+      ]
+     },
+     "firecloud": {
+      "hour": 17.24,
+      "el": 0.6,
+      "wind": 5,
+      "rain": 0,
+      "wave": 0.4,
+      "wet": 0,
+      "cloud": 0.68,
+      "ferrySuspended": false,
+      "outdoorSuspended": false,
+      "scene": "橘红日落",
+      "rgb": [
+       194,
+       144,
+       131
+      ]
+     },
+     "typhoon_afterglow": {
+      "hour": 17.11,
+      "el": 1.9,
+      "wind": 11,
+      "rain": 0,
+      "wave": 2.1,
+      "wet": 0.85,
+      "cloud": 0.6,
+      "ferrySuspended": false,
+      "outdoorSuspended": false,
+      "scene": "橘红日落",
+      "rgb": [
+       191,
+       143,
+       143
+      ]
+     },
+     "post_storm": {
+      "hour": 16.79,
+      "el": 5.7,
+      "wind": 6,
+      "rain": 0,
+      "wave": 0.9,
+      "wet": 1,
+      "cloud": 0.72,
+      "ferrySuspended": false,
+      "outdoorSuspended": false,
+      "scene": "黄金时刻",
+      "rgb": [
+       222,
+       185,
+       159
+      ]
+     }
+    },
+    "typhoonRules": {
+     "buy": "当前风速 31 m/s，超过游戏设定的适航阈值 17 m/s，轮渡全线停航。",
+     "canWork": "恶劣天气（台风级风雨）：户外配送暂停接单。",
+     "warned": true,
+     "ferrySuspended": true
+    },
+    "seasons": {
+     "spring": {
+      "date": "2026-04-12",
+      "sunrise": 5.81,
+      "sunset": 18.47,
+      "temp": 17,
+      "humidity": 94
+     },
+     "summer": {
+      "date": "2026-07-22",
+      "sunrise": 5.52,
+      "sunset": 18.95,
+      "temp": 27,
+      "humidity": 96
+     },
+     "autumn": {
+      "date": "2026-10-24",
+      "sunrise": 6.16,
+      "sunset": 17.56,
+      "temp": 21,
+      "humidity": 82
+     },
+     "winter": {
+      "date": "2026-01-16",
+      "sunrise": 6.89,
+      "sunset": 17.68,
+      "temp": 12,
+      "humidity": 84
+     }
+    }
+   },
+   "shots": [
+    "accept-05-thunder.jpg",
+    "accept-05-typhoon.jpg",
+    "accept-05-peach.jpg",
+    "accept-05-purple.jpg",
+    "accept-05-firecloud.jpg",
+    "accept-05-typhoon-afterglow.jpg",
+    "accept-05-post-storm.jpg"
+   ],
+   "error": null,
+   "seconds": 39,
+   "pageErrors": []
+  },
+  {
+   "id": "courier",
+   "name": "6. 快递配送",
+   "pass": true,
+   "details": {
+    "offers": [
+     {
+      "id": "XL11261122",
+      "tpl": "c1",
+      "route": "湖里配送网点 → 中山路商业区",
+      "pickup": "中国邮政东渡",
+      "pickupSrc": "node/8477797076",
+      "drop": "宏辉大厦",
+      "dropSrc": "way/1248805619",
+      "district": "siming",
+      "km": 3.83,
+      "limitMin": 10,
+      "reward": 57,
+      "roadOk": true,
+      "recipient": "李女士",
+      "cargo": "生鲜冷链"
+     },
+     {
+      "id": "XL11261123",
+      "tpl": "c2",
+      "route": "湖里配送网点 → 沙坡尾",
+      "pickup": "中国邮政东渡",
+      "pickupSrc": "node/8477797076",
+      "drop": "厦成海景花园",
+      "dropSrc": "way/1329796299",
+      "district": "siming",
+      "km": 5.18,
+      "limitMin": 13,
+      "reward": 69,
+      "roadOk": true,
+      "recipient": "高女士",
+      "cargo": "数码配件"
+     },
+     {
+      "id": "XL11261124",
+      "tpl": "c3",
+      "route": "集美物流区域 → 集美学村",
+      "pickup": "中国邮政",
+      "pickupSrc": "node/14209191909",
+      "drop": "集美大学机械与能源工程学院",
+      "dropSrc": "way/1072488309",
+      "district": "jimei",
+      "km": 1.25,
+      "limitMin": 5,
+      "reward": 33,
+      "roadOk": true,
+      "recipient": "黄先生",
+      "cargo": "日用百货"
+     },
+     {
+      "id": "XL11261125",
+      "tpl": "c4",
+      "route": "翔安物流区域 → 翔安新城",
+      "pickup": "中国邮政",
+      "pickupSrc": "node/2550159245",
+      "drop": "厦门海洋职业技术学院翔安校区",
+      "dropSrc": "way/540939564",
+      "district": "xiangan",
+      "km": 2.55,
+      "limitMin": 6,
+      "reward": 45,
+      "roadOk": true,
+      "recipient": "何女士",
+      "cargo": "文件"
+     },
+     {
+      "id": "XL11261126",
+      "tpl": "c5",
+      "route": "海沧配送区域 → 海沧湾住宅区",
+      "pickup": "中国邮政",
+      "pickupSrc": "node/12629841705",
+      "drop": "水云湾",
+      "dropSrc": "way/1250818274",
+      "district": "haicang",
+      "km": 4.37,
+      "limitMin": 11,
+      "reward": 61,
+      "roadOk": true,
+      "recipient": "蔡女士",
+      "cargo": "文件"
+     },
+     {
+      "id": "XL11261127",
+      "tpl": "c6",
+      "route": "机场货运区（模拟布局）→ 翔安周边配送点",
+      "pickup": "机场货运区（模拟布局）",
+      "pickupSrc": "concept",
+      "drop": "8号楼",
+      "dropSrc": "way/1500148582",
+      "district": "xiangan",
+      "km": 11.58,
+      "limitMin": 29,
+      "reward": 126,
+      "roadOk": true,
+      "recipient": "庄女士",
+      "cargo": "数码配件"
+     }
+    ],
+    "order": {
+     "id": "XL11261124",
+     "tpl": "c3",
+     "route": "集美物流区域 → 集美学村",
+     "pickup": "中国邮政",
+     "pickupSrc": "node/14209191909",
+     "drop": "集美大学机械与能源工程学院",
+     "dropSrc": "way/1072488309",
+     "district": "jimei",
+     "km": 1.25,
+     "limitMin": 5,
+     "reward": 33,
+     "roadOk": true,
+     "recipient": "黄先生",
+     "cargo": "日用百货"
+    },
+    "driven": {
+     "odoKm": 0.99,
+     "maxKmh": 74,
+     "roads": [
+      "石鼓路",
+      "集源路"
+     ],
+     "exited": true,
+     "c": {
+      "x": -782.4654161835406,
+      "z": -5476.456271084382,
+      "y": 6.467541716225249
+     }
+    },
+    "result": {
+     "money": 298,
+     "courier": 1,
+     "history": {
+      "job": "courier",
+      "title": "中国邮政 → 集美大学机械与能源工程学院",
+      "reward": 33,
+      "note": "准时送达",
+      "time": "10:20"
+     },
+     "streak": 1,
+     "nextTags": [
+      "连单 ×2 +12%"
+     ]
+    }
+   },
+   "shots": [
+    "accept-06-courier-loading.jpg",
+    "accept-06-courier-driving.jpg",
+    "accept-06-courier-handover.jpg"
+   ],
+   "error": null,
+   "seconds": 32,
+   "pageErrors": []
+  },
+  {
+   "id": "food",
+   "name": "7. 外卖配送",
+   "pass": true,
+   "details": {
+    "offers": [
+     {
+      "id": "WM1134",
+      "tpl": "A",
+      "route": "路线 A · 厦大与沙坡尾",
+      "pickup": "厝边沙茶面",
+      "pickupSrc": "node/11627393188",
+      "drop": "厦大医院",
+      "dropSrc": "way/152572858",
+      "km": 1.09,
+      "limitMin": 7,
+      "reward": 17.6,
+      "roadOk": true,
+      "tags": [
+       "午高峰 +35%"
+      ],
+      "cargo": "海蛎煎"
+     },
+     {
+      "id": "WM1135",
+      "tpl": "B",
+      "route": "路线 B · 曾厝垵与环岛路",
+      "pickup": "三棵树海鲜大排档",
+      "pickupSrc": "way/386977952",
+      "drop": "皇府御园",
+      "dropSrc": "way/552820242",
+      "km": 4.13,
+      "limitMin": 18,
+      "reward": 40.1,
+      "roadOk": true,
+      "tags": [
+       "午高峰 +35%"
+      ],
+      "cargo": "姜母鸭"
+     },
+     {
+      "id": "WM1136",
+      "tpl": "C",
+      "route": "路线 C · 集美学村",
+      "pickup": "呗堤原味BACKTEA",
+      "pickupSrc": "node/14280939257",
+      "drop": "国建 东海岸西区",
+      "dropSrc": "way/334966118",
+      "km": 1.08,
+      "limitMin": 7,
+      "reward": 17.5,
+      "roadOk": true,
+      "tags": [
+       "午高峰 +35%"
+      ],
+      "cargo": "芝士蛋糕与手冲"
+     },
+     {
+      "id": "WM1137",
+      "tpl": "D",
+      "route": "路线 D · 观音山商务区",
+      "pickup": "星巴克",
+      "pickupSrc": "node/1636073710",
+      "drop": "航空塔埔天地",
+      "dropSrc": "way/1545908281",
+      "km": 2.86,
+      "limitMin": 12,
+      "reward": 30.7,
+      "roadOk": true,
+      "tags": [
+       "午高峰 +35%"
+      ],
+      "cargo": "芝士蛋糕与手冲"
+     },
+     {
+      "id": "WM1138",
+      "tpl": "E",
+      "route": "路线 E · 五缘湾",
+      "pickup": "麦当劳",
+      "pickupSrc": "node/1470516828",
+      "drop": "高林居住区（北区）",
+      "dropSrc": "way/284846234",
+      "km": 1.69,
+      "limitMin": 7,
+      "reward": 22,
+      "roadOk": true,
+      "tags": [
+       "午高峰 +35%"
+      ],
+      "cargo": "炸鸡桶"
+     }
+    ],
+    "order": {
+     "id": "WM1134",
+     "tpl": "A",
+     "route": "路线 A · 厦大与沙坡尾",
+     "pickup": "厝边沙茶面",
+     "pickupSrc": "node/11627393188",
+     "drop": "厦大医院",
+     "dropSrc": "way/152572858",
+     "km": 1.09,
+     "limitMin": 7,
+     "reward": 17.6,
+     "roadOk": true,
+     "tags": [
+      "午高峰 +35%"
+     ],
+     "cargo": "海蛎煎"
+    },
+    "ridden": {
+     "odoKm": 1.01,
+     "maxKmh": 37,
+     "roads": [
+      "大学路",
+      "蜂巢山路"
+     ],
+     "battery": 0.9789722036573507,
+     "c": {
+      "x": -1344.9171934879748,
+      "z": 9042.072018347124,
+      "y": 10.192821259296517
+     }
+    },
+    "result": {
+     "money": 315.6,
+     "food": 1,
+     "history": {
+      "job": "food",
+      "title": "厝边沙茶面 → 厦大医院",
+      "reward": 17.6,
+      "note": "准时送达　顾客评价 ★★★★★",
+      "time": "13:13",
+      "stars": 5
+     },
+     "rating": {
+      "sum": 5,
+      "n": 1
+     }
+    },
+    "rainTags": [
+     "午高峰 +35%",
+     "雨天补贴 +50%",
+     "连单 ×2 +10%"
+    ]
+   },
+   "shots": [
+    "accept-07-food-pickup.jpg",
+    "accept-07-food-riding.jpg",
+    "accept-07-food-handover.jpg"
+   ],
+   "error": null,
+   "seconds": 57,
+   "pageErrors": []
+  },
+  {
+   "id": "metro",
+   "name": "8. 地铁通勤",
+   "pass": true,
+   "details": {
+    "network": {
+     "mode": "construction",
+     "lines": [
+      {
+       "ref": "1",
+       "km": 29.8,
+       "open": 24,
+       "closed": [],
+       "sim": [],
+       "first": "岩内",
+       "last": "镇海路"
+      },
+      {
+       "ref": "2",
+       "km": 40.9,
+       "open": 32,
+       "closed": [],
+       "sim": [],
+       "first": "五缘湾",
+       "last": "天竺山"
+      },
+      {
+       "ref": "3",
+       "km": 25.8,
+       "open": 21,
+       "closed": [],
+       "sim": [],
+       "first": "蔡厝",
+       "last": "厦门火车站"
+      },
+      {
+       "ref": "4",
+       "km": 30,
+       "open": 8,
+       "closed": [
+        "西岩"
+       ],
+       "sim": [],
+       "first": "前浯",
+       "last": "集美软件园北"
+      },
+      {
+       "ref": "6",
+       "km": 25.6,
+       "open": 17,
+       "closed": [
+        "陈井"
+       ],
+       "sim": [],
+       "first": "华侨大学",
+       "last": "角江路"
+      }
+     ],
+     "options": [
+      {
+       "id": "A",
+       "name": "路线 A · 厦门北站 → 岛内工作区",
+       "available": true,
+       "reason": "",
+       "legs": [
+        "1:厦门北站>吕厝(15)"
+       ]
+      },
+      {
+       "id": "B",
+       "name": "路线 B · 五缘湾 → 城市中心",
+       "available": true,
+       "reason": "",
+       "legs": [
+        "3:五缘湾>体育中心(9)",
+        "2:体育中心>湖滨中路(1)"
+       ]
+      },
+      {
+       "id": "C",
+       "name": "路线 C · 翔安机场 → 厦门火车站",
+       "available": false,
+       "reason": "需在机场面板切换到“正式投运模拟”情景（现实中机场线尚未运营）",
+       "legs": []
+      },
+      {
+       "id": "D",
+       "name": "路线 D · 翔安机场 → 厦门北站",
+       "available": false,
+       "reason": "需在机场面板切换到“正式投运模拟”情景（现实中机场线尚未运营）",
+       "legs": []
+      }
+     ],
+     "airportStation": false
+    },
+    "wake": {
+     "hour": 7.365537500000122,
+     "date": "2026-11-27",
+     "home": {
+      "name": "集美苑 5号楼",
+      "x": -1758.7,
+      "z": -12844.2,
+      "district": "jimei",
+      "source": "way/1257138557"
+     },
+     "office": {
+      "name": "天虹商场",
+      "x": 2265.1,
+      "z": 2871.7,
+      "district": "siming",
+      "source": "way/593094950"
+     },
+     "legs": [
+      "1 号线 厦门北站 → 吕厝（15 站，镇海路 方向）"
+     ]
+    },
+    "walkToStationM": 1512,
+    "stationsPassed": [
+     "天水路",
+     "集美大道",
+     "集美软件园",
+     "诚毅广场",
+     "官任",
+     "杏锦路",
+     "杏林村",
+     "园博苑",
+     "集美学村",
+     "高崎",
+     "殿前",
+     "火炬园",
+     "塘边",
+     "乌石浦",
+     "吕厝"
+    ],
+    "walkToOfficeM": 95,
+    "result": {
+     "commute": 1,
+     "money": 395.6,
+     "card": 64,
+     "history": {
+      "job": "commute",
+      "title": "厦门北站 → 吕厝 · 天虹商场",
+      "reward": 100,
+      "note": "14:04 打卡（迟到），通勤 404 分钟",
+      "time": "14:04"
+     },
+     "hour": 14.079063611107275,
+     "pos": {
+      "x": 2288.7,
+      "y": 17.7,
+      "z": 2861,
+      "d": "siming"
+     }
+    },
+    "transferPlan": [
+     "3 号线 五缘湾→体育中心 9 站",
+     "2 号线 体育中心→湖滨中路 1 站"
+    ]
+   },
+   "shots": [
+    "accept-08-commute-home.jpg",
+    "accept-08-commute-station-entrance.jpg",
+    "accept-08-metro-hall.jpg",
+    "accept-08-metro-platform.jpg",
+    "accept-08-metro-cabin.jpg",
+    "accept-08-metro-arrive-lvcuo.jpg",
+    "accept-08-commute-office.jpg"
+   ],
+   "error": null,
+   "seconds": 460,
+   "pageErrors": []
+  },
+  {
+   "id": "gtc",
+   "name": "9. 机场 GTC → 航站楼",
+   "pass": true,
+   "details": {
+    "construction": {
+     "mode": "construction",
+     "book": "机场处于投运准备阶段，暂无商业航班。请先切换到“正式投运模拟”情景。",
+     "arrival": "机场处于投运准备阶段，暂无到达航班。请先切换到“正式投运模拟”情景。",
+     "brt": "投运准备阶段：机场公交/巴士线路尚未开行（模拟情景下可用）。",
+     "metroStation": 0,
+     "simStations": [],
+     "commuteC": false,
+     "info": {
+      "departures": 0,
+      "bookable": 0
+     }
+    },
+    "constructionOnSite": {
+     "apt": {
+      "mode": "construction",
+      "step": "none",
+      "l": [
+       184,
+       120
+      ],
+      "y": 4.5,
+      "fy": 4.7,
+      "indoor": false,
+      "inside": false,
+      "busy": false,
+      "fl": null,
+      "trip": null,
+      "arr": null,
+      "hour": 10.02,
+      "date": "2026-11-27",
+      "flights": 0,
+      "alt": 0
+     },
+     "kiosk": "自助值机：投运准备阶段（设备联调/演练中），未对旅客开放。机场面板可切换“正式投运模拟”。",
+     "security": "安检：投运准备阶段（设备联调/演练中），未对旅客开放。机场面板可切换“正式投运模拟”。",
+     "takeTransport": "投运准备阶段：地面交通服务尚未开放（可在机场面板切换情景）。",
+     "checkIn": false
+    },
+    "operational": {
+     "mode": "operational",
+     "lines": [
+      {
+       "ref": "3",
+       "sim": [
+        "翔安机场",
+        "双沪",
+        "大嶝北",
+        "蔡厝南"
+       ]
+      },
+      {
+       "ref": "4",
+       "sim": [
+        "翔安机场",
+        "双沪",
+        "大嶝北"
+       ]
+      }
+     ],
+     "at": [
+      "3",
+      "4"
+     ],
+     "commute": [
+      {
+       "id": "C",
+       "available": true,
+       "legs": [
+        "3:翔安机场>厦门火车站(24)"
+       ]
+      },
+      {
+       "id": "D",
+       "available": true,
+       "legs": [
+        "4:翔安机场>厦门北站(8)"
+       ]
+      }
+     ],
+     "brt": "ok"
+    },
+    "brtArrive": [
+     -137,
+     4
+    ],
+    "metroExit": {
+     "mode": "operational",
+     "step": "none",
+     "l": [
+      -10,
+      -34
+     ],
+     "y": 4.7,
+     "fy": 4.7,
+     "indoor": true,
+     "inside": true,
+     "busy": false,
+     "fl": null,
+     "trip": null,
+     "arr": null,
+     "hour": 10.72,
+     "date": "2026-11-27",
+     "flights": 0,
+     "alt": 0
+    },
+    "booking": {
+     "res": "ok",
+     "trip": {
+      "no": "MU8883",
+      "city": "昆明",
+      "gate": 4,
+      "pass": false,
+      "bag": "none",
+      "secured": false,
+      "phase": "landside",
+      "missed": 0
+     },
+     "board": [
+      "ZH8196 香港 G4",
+      "MF8413 杭州 G2",
+      "CA8793 吉隆坡 G5",
+      "MU8883 昆明 G4",
+      "MF8716 成都天府 G2",
+      "MF8568 新加坡 G3"
+     ]
+    },
+    "enteredTerminal": {
+     "mode": "operational",
+     "step": "security",
+     "l": [
+      195,
+      0
+     ],
+     "y": 4.7,
+     "fy": 4.7,
+     "indoor": true,
+     "inside": true,
+     "busy": false,
+     "fl": null,
+     "trip": {
+      "no": "MU8883",
+      "city": "昆明",
+      "gate": 4,
+      "pass": true,
+      "bag": "none",
+      "secured": false,
+      "phase": "landside",
+      "missed": 0
+     },
+     "arr": null,
+     "hour": 10.84,
+     "date": "2026-11-27",
+     "flights": 0,
+     "alt": 0,
+     "did": ""
+    },
+    "walkwayMaxOffAxisM": 1
+   },
+   "shots": [
+    "accept-09-airport-construction-mode.jpg",
+    "accept-09-metro-airport-station.jpg",
+    "accept-09-gtc-hall.jpg",
+    "accept-09-gtc-checkin.jpg",
+    "accept-09-gtc-terminal-walkway.jpg",
+    "accept-09-terminal-landside.jpg"
+   ],
+   "error": null,
+   "seconds": 102,
+   "pageErrors": []
+  },
+  {
+   "id": "flight",
+   "name": "10. 机场值机 / 安检 / 候机 / 登机 + 到达流程",
+   "pass": true,
+   "details": {
+    "start": {
+     "mode": "operational",
+     "step": "security",
+     "l": [
+      201,
+      0
+     ],
+     "y": 4.7,
+     "fy": 4.7,
+     "indoor": true,
+     "inside": true,
+     "busy": false,
+     "fl": null,
+     "trip": {
+      "no": "MU8883",
+      "city": "昆明",
+      "gate": 4,
+      "pass": true,
+      "bag": "none",
+      "secured": false,
+      "phase": "landside",
+      "missed": 0
+     },
+     "arr": null,
+     "hour": 10.84,
+     "date": "2026-11-27",
+     "flights": 0,
+     "alt": 0
+    },
+    "afterBagDrop": {
+     "no": "MU8883",
+     "city": "昆明",
+     "gate": 4,
+     "pass": true,
+     "bag": "checked",
+     "secured": false,
+     "phase": "landside",
+     "missed": 0
+    },
+    "afterSecurity": {
+     "l": [
+      280,
+      0
+     ],
+     "hour": 10.99
+    },
+    "fids": [
+     {
+      "no": "MF8716",
+      "city": "成都天府",
+      "gate": 2,
+      "delay": 30
+     },
+     {
+      "no": "MF8568",
+      "city": "新加坡",
+      "gate": 3,
+      "delay": 0
+     },
+     {
+      "no": "HU8683",
+      "city": "南京",
+      "gate": 3,
+      "delay": 40
+     },
+     {
+      "no": "MF8622",
+      "city": "东京成田",
+      "gate": 2,
+      "delay": 0
+     },
+     {
+      "no": "ZH8749",
+      "city": "武汉",
+      "gate": 3,
+      "delay": 20
+     },
+     {
+      "no": "CA8257",
+      "city": "广州",
+      "gate": 5,
+      "delay": 0
+     },
+     {
+      "no": "SC8458",
+      "city": "杭州",
+      "gate": 2,
+      "delay": 0
+     },
+     {
+      "no": "CZ8390",
+      "city": "西安",
+      "gate": 5,
+      "delay": 0
+     }
+    ],
+    "boardedAt": {
+     "hour": 12.11,
+     "gate": 4,
+     "missed": 0,
+     "actions": [
+      "checkin:gtc",
+      "bagdrop",
+      "security",
+      "wait",
+      "board"
+     ]
+    },
+    "departure": {
+     "maxAltM": 370,
+     "flights": 1
+    },
+    "arrivalFlight": {
+     "no": "HU8642",
+     "city": "昆明",
+     "gate": 3,
+     "belt": 2,
+     "intl": false,
+     "phase": "flying",
+     "bag": true,
+     "gotBag": false
+    },
+    "arrivalHall": {
+     "l": [
+      266,
+      -246
+     ],
+     "gotBag": true,
+     "flights": 2
+    },
+    "actions": [
+     "checkin:gtc",
+     "bagdrop",
+     "security",
+     "wait",
+     "board",
+     "deplane",
+     "arrivals",
+     "immigration",
+     "claim"
+    ],
+    "transportOptions": [
+     {
+      "id": "metro",
+      "name": "地铁 3 / 4 号线",
+      "quotes": []
+     },
+     {
+      "id": "brt",
+      "name": "BRT 快速公交",
+      "quotes": [
+       "翔安新城 ¥4 33分",
+       "五缘湾 ¥4 48分"
+      ]
+     },
+     {
+      "id": "bus",
+      "name": "常规公交",
+      "quotes": [
+       "大嶝岛 ¥2 23分",
+       "翔安新城 ¥2 47分"
+      ]
+     },
+     {
+      "id": "taxi",
+      "name": "出租车",
+      "quotes": [
+       "中山路步行街 ¥118 56分",
+       "厦门火车站 ¥105 50分"
+      ]
+     },
+     {
+      "id": "ridehail",
+      "name": "网约车",
+      "quotes": [
+       "中山路步行街 ¥130 68分",
+       "厦门大学 ¥126 67分"
+      ]
+     },
+     {
+      "id": "coach",
+      "name": "城际巴士",
+      "quotes": [
+       "厦门北站 ¥32 66分",
+       "同安老城区 ¥31 63分"
+      ]
+     },
+     {
+      "id": "tour",
+      "name": "旅游巴士",
+      "quotes": [
+       "曾厝垵 ¥25 65分",
+       "环岛路 ¥25 66分"
+      ]
+     },
+     {
+      "id": "private",
+      "name": "私家车接送",
+      "quotes": []
+     }
+    ],
+    "events": [
+     {
+      "id": "delay",
+      "name": "航班延误",
+      "fired": true
+     },
+     {
+      "id": "boarding",
+      "name": "航班登机",
+      "fired": true
+     },
+     {
+      "id": "gate_change",
+      "name": "登机口变更",
+      "fired": true
+     },
+     {
+      "id": "checkin_queue",
+      "name": "值机柜台排队",
+      "fired": true
+     },
+     {
+      "id": "security_queue",
+      "name": "安检排队",
+      "fired": true
+     },
+     {
+      "id": "belt_fault",
+      "name": "行李传送带停转",
+      "fired": true
+     },
+     {
+      "id": "bag_delay",
+      "name": "行李延误",
+      "fired": true
+     },
+     {
+      "id": "missed",
+      "name": "旅客错过登机",
+      "fired": true
+     },
+     {
+      "id": "metro_crowd",
+      "name": "地铁客流过大",
+      "fired": true
+     },
+     {
+      "id": "ridehail_jam",
+      "name": "网约车上客区拥堵",
+      "fired": true
+     },
+     {
+      "id": "staff",
+      "name": "机场工作人员调度",
+      "fired": true
+     }
+    ],
+    "leftTo": {
+     "x": 1146.9,
+     "y": 17.7,
+     "z": 5483.2,
+     "d": "siming"
+    }
+   },
+   "shots": [
+    "accept-10-bagdrop.jpg",
+    "accept-10-security.jpg",
+    "accept-10-airside-lounge.jpg",
+    "accept-10-gate.jpg",
+    "accept-10-jet-bridge.jpg",
+    "accept-10-cabin.jpg",
+    "accept-10-takeoff.jpg",
+    "accept-10-landing-taxi.jpg",
+    "accept-10-arrival-immigration.jpg",
+    "accept-10-baggage-claim.jpg",
+    "accept-10-arrival-hall.jpg",
+    "accept-10-back-in-city.jpg"
+   ],
+   "error": null,
+   "seconds": 210,
+   "pageErrors": []
+  },
+  {
+   "id": "geo",
+   "name": "A. 地理坐标 / 路网连通 / 路权",
+   "pass": true,
+   "details": {
+    "projRoundTripMaxM": 0.13,
+    "reference": [
+     {
+      "k": "xmu",
+      "name": "厦门大学",
+      "lon": 118.093,
+      "lat": 24.4399,
+      "offKm": 0.52,
+      "district": "siming",
+      "expect": "siming"
+     },
+     {
+      "k": "xiamen_north",
+      "name": "厦门北站",
+      "lon": 118.0686,
+      "lat": 24.6397,
+      "offKm": 0.54,
+      "district": "jimei",
+      "expect": "jimei"
+     },
+     {
+      "k": "sunlight_rock",
+      "name": "日光岩",
+      "lon": 118.0623,
+      "lat": 24.4446,
+      "offKm": 0.51,
+      "district": "gulangyu",
+      "expect": "gulangyu"
+     },
+     {
+      "k": "xiamen_station",
+      "name": "厦门火车站",
+      "lon": 118.1111,
+      "lat": 24.4703,
+      "offKm": 0.61,
+      "district": "siming",
+      "expect": "siming"
+     },
+     {
+      "k": "wuyuan_bay",
+      "name": "五缘湾",
+      "lon": 118.1734,
+      "lat": 24.5288,
+      "offKm": 0.38,
+      "district": "huli",
+      "expect": "huli"
+     },
+     {
+      "k": "haicang_bay_park",
+      "name": "海沧湾公园",
+      "lon": 118.0355,
+      "lat": 24.4768,
+      "offKm": 1.47,
+      "district": "haicang",
+      "expect": "haicang"
+     },
+     {
+      "k": "tongan_old_town",
+      "name": "同安老城区",
+      "lon": 118.1516,
+      "lat": 24.7338,
+      "offKm": 0.42,
+      "district": "tongan",
+      "expect": "tongan"
+     },
+     {
+      "k": "dadeng",
+      "name": "大嶝岛",
+      "lon": 118.3192,
+      "lat": 24.554,
+      "offKm": 1.28,
+      "district": "xiangan",
+      "expect": "xiangan"
+     }
+    ],
+    "districtMismatch": [],
+    "carRoutes": [
+     {
+      "key": "zhongshan_road",
+      "name": "中山路步行街",
+      "d": "siming",
+      "ok": true,
+      "km": 5.6,
+      "snapM": 20
+     },
+     {
+      "key": "shapowei",
+      "name": "沙坡尾",
+      "d": "siming",
+      "ok": true,
+      "km": 8,
+      "snapM": 31
+     },
+     {
+      "key": "xmu",
+      "name": "厦门大学",
+      "d": "siming",
+      "ok": true,
+      "km": 6.4,
+      "snapM": 5
+     },
+     {
+      "key": "nanputuo",
+      "name": "南普陀寺",
+      "d": "siming",
+      "ok": true,
+      "km": 6,
+      "snapM": 121
+     },
+     {
+      "key": "baicheng",
+      "name": "白城沙滩",
+      "d": "siming",
+      "ok": true,
+      "km": 9.3,
+      "snapM": 97
+     },
+     {
+      "key": "hulishan",
+      "name": "胡里山炮台",
+      "d": "siming",
+      "ok": true,
+      "km": 9.8,
+      "snapM": 56
+     },
+     {
+      "key": "zengcuoan",
+      "name": "曾厝垵",
+      "d": "siming",
+      "ok": true,
+      "km": 7.9,
+      "snapM": 65
+     },
+     {
+      "key": "huandao_road",
+      "name": "环岛路",
+      "d": "siming",
+      "ok": true,
+      "km": 7.3,
+      "snapM": 0
+     },
+     {
+      "key": "huangcuo",
+      "name": "黄厝沙滩",
+      "d": "siming",
+      "ok": true,
+      "km": 8.4,
+      "snapM": 61
+     },
+     {
+      "key": "yefengzhai",
+      "name": "椰风寨",
+      "d": "siming",
+      "ok": true,
+      "km": 9.1,
+      "snapM": 8
+     },
+     {
+      "key": "conference_center",
+      "name": "厦门国际会展中心",
+      "d": "siming",
+      "ok": true,
+      "km": 8.3,
+      "snapM": 18
+     },
+     {
+      "key": "cruise_center",
+      "name": "厦门国际邮轮中心",
+      "d": "huli",
+      "ok": true,
+      "km": 7.4,
+      "snapM": 4
+     },
+     {
+      "key": "wuyuan_bay",
+      "name": "五缘湾",
+      "d": "huli",
+      "ok": true,
+      "km": 11.9,
+      "snapM": 115
+     },
+     {
+      "key": "wuyuan_wetland",
+      "name": "五缘湾湿地公园",
+      "d": "huli",
+      "ok": true,
+      "km": 10.7,
+      "snapM": 12
+     },
+     {
+      "key": "guanyinshan",
+      "name": "观音山海滨",
+      "d": "siming",
+      "ok": true,
+      "km": 14.9,
+      "snapM": 45
+     },
+     {
+      "key": "huli_industrial",
+      "name": "湖里工业区",
+      "d": "huli",
+      "ok": true,
+      "km": 11,
+      "snapM": 88
+     },
+     {
+      "key": "gaoqi_airport",
+      "name": "厦门高崎国际机场",
+      "d": "huli",
+      "ok": true,
+      "km": 10.3,
+      "snapM": 219
+     },
+     {
+      "key": "huli_commercial",
+      "name": "湖里商业中心",
+      "d": "huli",
+      "ok": true,
+      "km": 4.3,
+      "snapM": 3
+     },
+     {
+      "key": "jimei_school_village",
+      "name": "集美学村",
+      "d": "jimei",
+      "ok": true,
+      "km": 14.8,
+      "snapM": 32
+     },
+     {
+      "key": "dragon_boat_pond",
+      "name": "龙舟池",
+      "d": "jimei",
+      "ok": true,
+      "km": 14.6,
+      "snapM": 95
+     },
+     {
+      "key": "jiageng_park",
+      "name": "嘉庚公园",
+      "d": "jimei",
+      "ok": true,
+      "km": 15.7,
+      "snapM": 76
+     },
+     {
+      "key": "garden_expo",
+      "name": "园博苑",
+      "d": "jimei",
+      "ok": true,
+      "km": 19.3,
+      "snapM": 159
+     },
+     {
+      "key": "xinglin_bay",
+      "name": "杏林湾",
+      "d": "jimei",
+      "ok": true,
+      "km": 18.8,
+      "snapM": 328
+     },
+     {
+      "key": "jimei_software_park",
+      "name": "集美软件园",
+      "d": "jimei",
+      "ok": true,
+      "km": 23.7,
+      "snapM": 81
+     },
+     {
+      "key": "xiamen_north",
+      "name": "厦门北站",
+      "d": "jimei",
+      "ok": true,
+      "km": 23.9,
+      "snapM": 216
+     },
+     {
+      "key": "haicang_bay_park",
+      "name": "海沧湾公园",
+      "d": "haicang",
+      "ok": true,
+      "km": 15,
+      "snapM": 27
+     },
+     {
+      "key": "haicang_bridge",
+      "name": "海沧大桥",
+      "d": "haicang",
+      "ok": true,
+      "km": 7.7,
+      "snapM": 0
+     },
+     {
+      "key": "aluohai",
+      "name": "阿罗海城市广场",
+      "d": "haicang",
+      "ok": true,
+      "km": 13.3,
+      "snapM": 98
+     },
+     {
+      "key": "tianzhu",
+      "name": "天竺山森林公园",
+      "d": "haicang",
+      "ok": true,
+      "km": 29.6,
+      "snapM": 27
+     },
+     {
+      "key": "songyu",
+      "name": "嵩屿码头",
+      "d": "haicang",
+      "ok": true,
+      "km": 15.8,
+      "snapM": 158
+     },
+     {
+      "key": "haicang_cbd",
+      "name": "海沧商务区",
+      "d": "haicang",
+      "ok": true,
+      "km": 11.9,
+      "snapM": 68
+     },
+     {
+      "key": "tongan_old_town",
+      "name": "同安老城区",
+      "d": "tongan",
+      "ok": true,
+      "km": 35.2,
+      "snapM": 101
+     },
+     {
+      "key": "fantian",
+      "name": "梵天寺",
+      "d": "tongan",
+      "ok": true,
+      "km": 35.9,
+      "snapM": 296
+     },
+     {
+      "key": "film_city",
+      "name": "同安影视城",
+      "d": "tongan",
+      "ok": true,
+      "km": 36.3,
+      "snapM": 0
+     },
+     {
+      "key": "fantawild",
+      "name": "方特旅游区",
+      "d": "tongan",
+      "ok": true,
+      "km": 33.3,
+      "snapM": 316
+     },
+     {
+      "key": "tongan_north_hills",
+      "name": "同安北部山地",
+      "d": "tongan",
+      "ok": true,
+      "km": 66.4,
+      "snapM": 29
+     },
+     {
+      "key": "tongan_coast",
+      "name": "同安沿海城镇",
+      "d": "tongan",
+      "ok": true,
+      "km": 27.8,
+      "snapM": 34
+     },
+     {
+      "key": "xiangan_new_town",
+      "name": "翔安新城",
+      "d": "xiangan",
+      "ok": true,
+      "km": 20.8,
+      "snapM": 8
+     },
+     {
+      "key": "xiangan_airport",
+      "name": "厦门翔安国际机场",
+      "d": "xiangan",
+      "ok": true,
+      "km": 35.2,
+      "snapM": 45
+     },
+     {
+      "key": "airport_gtc",
+      "name": "机场综合交通中心 GTC（模拟布局）",
+      "d": "xiangan",
+      "ok": true,
+      "km": 34.2,
+      "snapM": 130
+     },
+     {
+      "key": "dadeng",
+      "name": "大嶝岛",
+      "d": "xiangan",
+      "ok": true,
+      "km": 28.8,
+      "snapM": 85
+     },
+     {
+      "key": "xiaodeng",
+      "name": "小嶝岛",
+      "d": "xiangan",
+      "ok": true,
+      "km": 36.8,
+      "snapM": 181
+     },
+     {
+      "key": "xiangan_bridge",
+      "name": "翔安大桥",
+      "d": "xiangan",
+      "ok": true,
+      "km": 21.5,
+      "snapM": 0
+     },
+     {
+      "key": "xiamen_bridge",
+      "name": "厦门大桥",
+      "d": "jimei",
+      "ok": true,
+      "km": 13.7,
+      "snapM": 0
+     },
+     {
+      "key": "jimei_bridge",
+      "name": "集美大桥",
+      "d": "jimei",
+      "ok": true,
+      "km": 20.1,
+      "snapM": 0
+     },
+     {
+      "key": "xinglin_bridge",
+      "name": "杏林大桥",
+      "d": "jimei",
+      "ok": true,
+      "km": 13.8,
+      "snapM": 0
+     },
+     {
+      "key": "dongdu_terminal",
+      "name": "东渡客运码头",
+      "d": "huli",
+      "ok": true,
+      "km": 6.5,
+      "snapM": 0
+     },
+     {
+      "key": "first_pier",
+      "name": "第一码头",
+      "d": "siming",
+      "ok": true,
+      "km": 5.8,
+      "snapM": 194
+     },
+     {
+      "key": "lundu",
+      "name": "厦门轮渡码头",
+      "d": "siming",
+      "ok": true,
+      "km": 6.2,
+      "snapM": 97
+     },
+     {
+      "key": "xiamen_station",
+      "name": "厦门火车站",
+      "d": "siming",
+      "ok": true,
+      "km": 0,
+      "snapM": 92
+     }
+    ],
+    "gulangyu": {
+     "carRoadsOnIsland": 0,
+     "footRoutes": [
+      {
+       "name": "菽庄花园",
+       "ok": true,
+       "m": 721
+      },
+      {
+       "name": "钢琴博物馆",
+       "ok": true,
+       "m": 761
+      },
+      {
+       "name": "八卦楼（鼓浪屿风琴博物馆）",
+       "ok": true,
+       "m": 920
+      },
+      {
+       "name": "三丘田码头",
+       "ok": true,
+       "m": 1318
+      },
+      {
+       "name": "内厝澳码头",
+       "ok": true,
+       "m": 1431
+      },
+      {
+       "name": "龙头路",
+       "ok": true,
+       "m": 706
+      }
+     ]
+    },
+    "rights": {
+     "segments": 478970,
+     "pedestrianSegs": 1236,
+     "pedestrianAllowCar": 0,
+     "cyclewaySegs": 4678,
+     "gulangyuSegs": 3194,
+     "gulangyuAllowCar": 0
+    },
+    "carToGulangyu": {
+     "ok": false
+    },
+    "meta": {
+     "osm": {
+      "file": "fujian-latest.osm.pbf",
+      "source": "https://download.geofabrik.de/asia/china/fujian.html",
+      "replicationTimestamp": "2026-11-24T21:21:23Z",
+      "replicationSequence": "856",
+      "license": "ODbL 1.0",
+      "attribution": "© OpenStreetMap contributors"
+     },
+     "stats": {
+      "osm_buildings": 12152,
+      "height_tag": 71,
+      "levels_tag": 452,
+      "height_estimated": 11629,
+      "procedural_boxes": 104602,
+      "named": 994,
+      "road_spanning_canopies": 46,
+      "pois": 2321,
+      "landmarks": 57,
+      "landmarksUnresolved": 1,
+      "roadKm": 12778
+     },
+     "landmarks": 57,
+     "pois": 2321,
+     "unresolved": [
+      {
+       "key": "gulang_stone",
+       "name": "鼓浪石",
+       "district": "gulangyu",
+       "reason": "OSM 与 Wikidata 均无可用坐标，未编造位置"
+      }
+     ],
+     "poiCats": 25,
+     "districts": [
+      "思明区 74.7",
+      "湖里区 68.1",
+      "集美区 253.7",
+      "海沧区 177.2",
+      "同安区 652.3",
+      "翔安区 376",
+      "鼓浪屿 1.96"
+     ]
+    },
+    "bridges": [
+     "翔安大桥",
+     "集美大桥",
+     "杏林大桥",
+     "厦门大桥",
+     "海沧大桥"
+    ],
+    "carUnreachable": []
+   },
+   "shots": [],
+   "error": null,
+   "seconds": 1,
+   "pageErrors": []
+  },
+  {
+   "id": "world",
+   "name": "B. 全市加载 / 穿模抽样 / NPC / 画质 / 存档",
+   "pass": true,
+   "details": {
+    "tour": [
+     {
+      "k": "zhongshan_road",
+      "name": "中山路步行街",
+      "d": "siming",
+      "y": 15.6,
+      "fps": 28,
+      "calls": 554,
+      "trisK": 1291,
+      "near": 15,
+      "far": 144,
+      "pending": 0,
+      "roadPts": 1387,
+      "roadInBuilding": 0,
+      "npc": 15,
+      "traffic": 15,
+      "heapMB": 145
+     },
+     {
+      "k": "xmu",
+      "name": "厦门大学",
+      "d": "siming",
+      "y": 8.3,
+      "fps": 33,
+      "calls": 751,
+      "trisK": 1416,
+      "near": 17,
+      "far": 143,
+      "pending": 0,
+      "roadPts": 394,
+      "roadInBuilding": 0,
+      "npc": 18,
+      "traffic": 12,
+      "heapMB": 147
+     },
+     {
+      "k": "huandao_road",
+      "name": "环岛路",
+      "d": "siming",
+      "y": 8.1,
+      "fps": 33,
+      "calls": 870,
+      "trisK": 1595,
+      "near": 20,
+      "far": 136,
+      "pending": 0,
+      "roadPts": 680,
+      "roadInBuilding": 0,
+      "npc": 17,
+      "traffic": 16,
+      "heapMB": 148
+     },
+     {
+      "k": "wuyuan_bay",
+      "name": "五缘湾",
+      "d": "huli",
+      "y": 2.9,
+      "fps": 38,
+      "calls": 340,
+      "trisK": 1028,
+      "near": 14,
+      "far": 160,
+      "pending": 0,
+      "roadPts": 397,
+      "roadInBuilding": 0,
+      "npc": 7,
+      "traffic": 14,
+      "heapMB": 171
+     },
+     {
+      "k": "huli_commercial",
+      "name": "湖里商业中心",
+      "d": "huli",
+      "y": 18,
+      "fps": 34,
+      "calls": 473,
+      "trisK": 1574,
+      "near": 18,
+      "far": 164,
+      "pending": 0,
+      "roadPts": 832,
+      "roadInBuilding": 0,
+      "npc": 22,
+      "traffic": 22,
+      "heapMB": 168
+     },
+     {
+      "k": "gaoqi_airport",
+      "name": "厦门高崎国际机场",
+      "d": "huli",
+      "y": 11.2,
+      "fps": 23,
+      "calls": 323,
+      "trisK": 995,
+      "near": 17,
+      "far": 165,
+      "pending": 0,
+      "roadPts": 206,
+      "roadInBuilding": 0,
+      "npc": 6,
+      "traffic": 6,
+      "heapMB": 170
+     },
+     {
+      "k": "jimei_school_village",
+      "name": "集美学村",
+      "d": "jimei",
+      "y": 7.4,
+      "fps": 32,
+      "calls": 258,
+      "trisK": 1479,
+      "near": 18,
+      "far": 162,
+      "pending": 0,
+      "roadPts": 562,
+      "roadInBuilding": 0,
+      "npc": 23,
+      "traffic": 17,
+      "heapMB": 163
+     },
+     {
+      "k": "xiamen_north",
+      "name": "厦门北站",
+      "d": "jimei",
+      "y": 19.4,
+      "fps": 38,
+      "calls": 96,
+      "trisK": 998,
+      "near": 16,
+      "far": 161,
+      "pending": 0,
+      "roadPts": 811,
+      "roadInBuilding": 0,
+      "npc": 11,
+      "traffic": 19,
+      "heapMB": 181
+     },
+     {
+      "k": "garden_expo",
+      "name": "园博苑",
+      "d": "jimei",
+      "y": 3,
+      "fps": 32,
+      "calls": 206,
+      "trisK": 1626,
+      "near": 18,
+      "far": 161,
+      "pending": 0,
+      "roadPts": 247,
+      "roadInBuilding": 0,
+      "npc": 20,
+      "traffic": 17,
+      "heapMB": 159
+     },
+     {
+      "k": "haicang_bay_park",
+      "name": "海沧湾公园",
+      "d": "haicang",
+      "y": 3,
+      "fps": 36,
+      "calls": 424,
+      "trisK": 1669,
+      "near": 15,
+      "far": 155,
+      "pending": 0,
+      "roadPts": 388,
+      "roadInBuilding": 0,
+      "npc": 24,
+      "traffic": 18,
+      "heapMB": 186
+     },
+     {
+      "k": "haicang_bridge",
+      "name": "海沧大桥",
+      "d": "haicang",
+      "y": 6.5,
+      "fps": 34,
+      "calls": 383,
+      "trisK": 1348,
+      "near": 20,
+      "far": 159,
+      "pending": 0,
+      "roadPts": 352,
+      "roadInBuilding": 0,
+      "npc": 7,
+      "traffic": 5,
+      "heapMB": 158
+     },
+     {
+      "k": "tianzhu",
+      "name": "天竺山森林公园",
+      "d": "haicang",
+      "y": 65,
+      "fps": 37,
+      "calls": 65,
+      "trisK": 891,
+      "near": 15,
+      "far": 135,
+      "pending": 0,
+      "roadPts": 254,
+      "roadInBuilding": 0,
+      "npc": 21,
+      "traffic": 11,
+      "heapMB": 182
+     },
+     {
+      "k": "tongan_old_town",
+      "name": "同安老城区",
+      "d": "tongan",
+      "y": 16.2,
+      "fps": 39,
+      "calls": 102,
+      "trisK": 1189,
+      "near": 15,
+      "far": 144,
+      "pending": 0,
+      "roadPts": 599,
+      "roadInBuilding": 0,
+      "npc": 25,
+      "traffic": 32,
+      "heapMB": 148
+     },
+     {
+      "k": "fantawild",
+      "name": "方特旅游区",
+      "d": "tongan",
+      "y": 3,
+      "fps": 37,
+      "calls": 125,
+      "trisK": 1493,
+      "near": 15,
+      "far": 164,
+      "pending": 0,
+      "roadPts": 327,
+      "roadInBuilding": 0,
+      "npc": 27,
+      "traffic": 18,
+      "heapMB": 166
+     },
+     {
+      "k": "xiangan_new_town",
+      "name": "翔安新城",
+      "d": "xiangan",
+      "y": 16.5,
+      "fps": 37,
+      "calls": 201,
+      "trisK": 1162,
+      "near": 15,
+      "far": 156,
+      "pending": 0,
+      "roadPts": 870,
+      "roadInBuilding": 0,
+      "npc": 19,
+      "traffic": 22,
+      "heapMB": 189
+     },
+     {
+      "k": "xiangan_bridge",
+      "name": "翔安大桥",
+      "d": "xiangan",
+      "y": 6,
+      "fps": 38,
+      "calls": 218,
+      "trisK": 766,
+      "near": 16,
+      "far": 167,
+      "pending": 0,
+      "roadPts": 828,
+      "roadInBuilding": 0,
+      "npc": 8,
+      "traffic": 17,
+      "heapMB": 194
+     },
+     {
+      "k": "airport_gtc",
+      "name": "机场综合交通中心 GTC（模拟布局）",
+      "d": "xiangan",
+      "y": 4.5,
+      "fps": 36,
+      "calls": 302,
+      "trisK": 831,
+      "near": 15,
+      "far": 151,
+      "pending": 0,
+      "roadPts": 259,
+      "roadInBuilding": 0,
+      "npc": 32,
+      "traffic": 22,
+      "heapMB": 197
+     },
+     {
+      "k": "dadeng",
+      "name": "大嶝岛",
+      "d": "xiangan",
+      "y": 16.2,
+      "fps": 33,
+      "calls": 292,
+      "trisK": 1470,
+      "near": 16,
+      "far": 155,
+      "pending": 0,
+      "roadPts": 904,
+      "roadInBuilding": 0,
+      "npc": 21,
+      "traffic": 18,
+      "heapMB": 123
+     },
+     {
+      "k": "sunlight_rock",
+      "name": "日光岩",
+      "d": "gulangyu",
+      "y": 47.6,
+      "fps": 36,
+      "calls": 568,
+      "trisK": 1126,
+      "near": 16,
+      "far": 112,
+      "pending": 0,
+      "roadPts": 4,
+      "roadInBuilding": 0,
+      "npc": 34,
+      "traffic": 0,
+      "heapMB": 165
+     },
+     {
+      "k": "longtou_road",
+      "name": "龙头路",
+      "d": "gulangyu",
+      "y": 10.6,
+      "fps": 35,
+      "calls": 606,
+      "trisK": 1298,
+      "near": 16,
+      "far": 116,
+      "pending": 0,
+      "roadPts": 65,
+      "roadInBuilding": 0,
+      "npc": 20,
+      "traffic": 0,
+      "heapMB": 163
+     }
+    ],
+    "clipping": {
+     "roadPts": 10366,
+     "inBuilding": 0,
+     "ratio": 0
+    },
+    "heapMB": [
+     145,
+     163
+    ],
+    "npc": [
+     {
+      "label": "早高峰·厦门北站",
+      "npc": 46,
+      "mix": {
+       "commuter": 33,
+       "local": 13
+      },
+      "traffic": 48,
+      "jam": 0,
+      "peak": true
+     },
+     {
+      "label": "中午·沙坡尾餐饮",
+      "npc": 69,
+      "mix": {
+       "tourist": 48,
+       "local": 19,
+       "student": 2
+      },
+      "traffic": 66,
+      "jam": 0,
+      "peak": false
+     },
+     {
+      "label": "傍晚·环岛路",
+      "npc": 70,
+      "mix": {
+       "local": 14,
+       "tourist": 10,
+       "commuter": 26,
+       "beach": 20
+      },
+      "traffic": 43,
+      "jam": 0,
+      "peak": true
+     },
+     {
+      "label": "夜晚·中山路",
+      "npc": 77,
+      "mix": {
+       "tourist": 45,
+       "local": 32
+      },
+      "traffic": 46,
+      "jam": 0,
+      "peak": false
+     },
+     {
+      "label": "凌晨·中山路",
+      "npc": 8,
+      "mix": {
+       "tourist": 5,
+       "local": 3
+      },
+      "traffic": 16,
+      "jam": 0,
+      "peak": false
+     },
+     {
+      "label": "下午·天竺山",
+      "npc": 34,
+      "mix": {
+       "local": 24,
+       "commuter": 10
+      },
+      "traffic": 25,
+      "jam": 0,
+      "peak": false
+     }
+    ],
+    "signals": 56,
+    "quality": {
+     "low": {
+      "fps": 84,
+      "calls": 786,
+      "trisK": 468,
+      "pixelRatio": 0.7
+     },
+     "medium": {
+      "fps": 36,
+      "calls": 814,
+      "trisK": 802,
+      "pixelRatio": 0.85
+     },
+     "high": {
+      "fps": 38,
+      "calls": 830,
+      "trisK": 962,
+      "pixelRatio": 1
+     },
+     "ultra": {
+      "fps": 23,
+      "calls": 895,
+      "trisK": 1901,
+      "pixelRatio": 1.25
+     }
+    },
+    "save": {
+     "saved": {
+      "x": 179.9,
+      "y": 3.4,
+      "z": -5616.4,
+      "d": "jimei"
+     },
+     "loaded": {
+      "x": 179.9,
+      "y": 3.4,
+      "z": -5616.4,
+      "d": "jimei"
+     },
+     "money": 1234,
+     "preset": "peach",
+     "hasSave": true
+    }
+   },
+   "shots": [
+    "district-zhongshan-road.jpg",
+    "district-wuyuan-bay.jpg",
+    "district-jimei-school-village.jpg",
+    "district-haicang-bay-park.jpg",
+    "district-tongan-old-town.jpg",
+    "district-xiangan-new-town.jpg",
+    "district-sunlight-rock.jpg"
+   ],
+   "error": null,
+   "seconds": 82,
+   "pageErrors": []
+  },
+  {
+   "id": "ui",
+   "name": "C. 海面动态 / 地图与 UI",
+   "pass": true,
+   "details": {
+    "oceanFrameDiff": 15.61,
+    "waves": {
+     "clear": {
+      "wave": 0.4,
+      "tide": 0.7050380352893484
+     },
+     "typhoon": {
+      "wave": 3.8,
+      "tide": 0.7050380352893484
+     }
+    },
+    "mapListRows": 0,
+    "navInfo": {
+     "name": "南普陀寺",
+     "dist": 2408.3614566321826,
+     "eta": 1605.574304421455,
+     "mode": "步行",
+     "next": "",
+     "ok": true
+    },
+    "keys": {
+     "M": "map",
+     "Esc": null,
+     "Tab": "jobs",
+     "V_firstPerson": true
+    },
+    "wasdMovedM": 3.4
+   },
+   "shots": [
+    "check-ocean-baicheng.jpg",
+    "ui-city-map.jpg",
+    "ui-city-map-zoomed.jpg",
+    "ui-panel-weather.jpg",
+    "ui-panel-jobs.jpg",
+    "ui-panel-phone.jpg",
+    "ui-panel-metro.jpg",
+    "ui-panel-ferry.jpg",
+    "ui-panel-airport.jpg",
+    "ui-panel-settings.jpg"
+   ],
+   "error": null,
+   "seconds": 24,
+   "pageErrors": []
+  }
+ ],
+ "consoleErrors": []
+}

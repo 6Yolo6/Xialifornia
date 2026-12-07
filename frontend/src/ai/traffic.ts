@@ -1,0 +1,180 @@
+// 交通 AI：沿真实路网行驶的实例化社会车辆与骑手、路口信号灯（OSM traffic_signals 节点）、跟车与拥堵。
+import * as THREE from "three";
+import type { Game } from "../game/Game";
+import type { QualityPreset } from "../game/config";
+import { F, Mode } from "../world/WorldData";
+
+export interface Agent { a: number; b: number; way: number; t: number; len: number; v: number; vmax: number; x: number; y: number; z: number; dx: number; dz: number; kind: number; col: number; alive: boolean; hold: number; lane: number; laneOff: number; yieldT: number }
+const CAR_COLS = [0xf2f2f2, 0x1d1f23, 0x8d949c, 0xb3261e, 0x1f4e9c, 0xe8c31a, 0x2e7d5b, 0xffffff, 0x565b63];
+const RIDER_COLS = [0xf6c21c, 0x1f7ae0, 0xf6c21c, 0x2fb37a, 0xe8541d]; // 黄/蓝骑手箱为主
+
+function merged(parts: [THREE.BufferGeometry, number[]][]) {
+  let n = 0; const ps = parts.map(([g, c]) => [g.toNonIndexed(), c] as const); for (const [g] of ps) n += g.attributes.position.count;
+  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Float32Array(n * 3); let o = 0;
+  for (const [g, c] of ps) { pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3); for (let i = 0; i < g.attributes.position.count; i++) col.set(c, (o + i) * 3); o += g.attributes.position.count; }
+  const out = new THREE.BufferGeometry(); out.setAttribute("position", new THREE.BufferAttribute(pos, 3)); out.setAttribute("normal", new THREE.BufferAttribute(nor, 3)); out.setAttribute("color", new THREE.BufferAttribute(col, 3)); return out;
+}
+const bx = (w: number, h: number, d: number, x: number, y: number, z: number) => { const g = new THREE.BoxGeometry(w, h, d); g.translate(x, y, z); return g; };
+
+export class Traffic {
+  name = "traffic"; cars: Agent[] = []; riders: Agent[] = []; count = 0; jam = 0;
+  private carMesh: THREE.InstancedMesh; private riderMesh: THREE.InstancedMesh; private lampMesh: THREE.InstancedMesh; private sirenMesh: THREE.InstancedMesh; private sigNS: THREE.InstancedMesh; private sigEW: THREE.InstancedMesh;
+  private maxCars = 60; private maxRiders = 30; private m4 = new THREE.Matrix4(); private q = new THREE.Quaternion(); private e = new THREE.Euler(); private s1 = new THREE.Vector3(1, 1, 1); private p = new THREE.Vector3(); private c = new THREE.Color();
+  private sigCell = new Map<number, number[]>(); private sig: number[][]; private spawnT = 0; private sigT = 0; private target = 30;
+  private bumpCd = 0;
+
+  constructor(private g: Game) {
+    const W: number[] = [1, 1, 1], K = [0.07, 0.08, 0.1], G = [0.12, 0.17, 0.22];
+    const car = merged([[bx(1.8, 0.62, 4.3, 0, 0.72, 0), W], [bx(1.6, 0.52, 2.2, 0, 1.28, -0.2), G], [bx(1.84, 0.3, 0.5, 0, 0.36, 1.3), K], [bx(1.84, 0.3, 0.5, 0, 0.36, -1.3), K]]);
+    const rider = merged([[bx(0.3, 0.3, 1.5, 0, 0.45, 0), K], [bx(0.42, 0.6, 0.26, 0, 1.25, -0.1), W], [bx(0.24, 0.24, 0.24, 0, 1.72, -0.1), [1.5, 1.1, 0.9]], [bx(0.46, 0.42, 0.44, 0, 1.05, -0.62), W], [bx(0.3, 0.5, 0.2, 0, 0.75, -0.1), K]]);
+    const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+    this.carMesh = new THREE.InstancedMesh(car, mat, this.maxCars); this.riderMesh = new THREE.InstancedMesh(rider, mat, this.maxRiders);
+    const lamp = merged([[bx(0.3, 0.14, 0.08, -0.6, 0.78, 2.16), W], [bx(0.3, 0.14, 0.08, 0.6, 0.78, 2.16), W], [bx(0.3, 0.12, 0.08, -0.6, 0.8, -2.16), [1, 0.08, 0.05]], [bx(0.3, 0.12, 0.08, 0.6, 0.8, -2.16), [1, 0.08, 0.05]]]);
+    this.lampMesh = new THREE.InstancedMesh(lamp, new THREE.MeshBasicMaterial({ vertexColors: true }), this.maxCars);
+    const siren = merged([[bx(0.46, 0.15, 0.22, -0.26, 1.62, -0.15), [1, 1, 1]], [bx(0.46, 0.15, 0.22, 0.26, 1.62, -0.15), [1, 1, 1]]]);
+    this.sirenMesh = new THREE.InstancedMesh(siren, new THREE.MeshBasicMaterial(), 16);
+    for (const m of [this.carMesh, this.riderMesh, this.lampMesh, this.sirenMesh]) { m.frustumCulled = false; m.count = 0; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); g.scene.add(m); }
+    // 信号灯
+    this.sig = g.world.city.signals; const n = this.sig.length, pole = new THREE.InstancedMesh(merged([[bx(0.22, 6, 0.22, 0, 3, 0), [0.2, 0.22, 0.25]], [bx(0.7, 1.5, 0.7, 0, 6.4, 0), [0.1, 0.1, 0.11]]]), mat, n);
+    const lm = new THREE.MeshBasicMaterial(); this.sigNS = new THREE.InstancedMesh(bx(0.4, 0.4, 0.78, 0, 6.6, 0), lm, n); this.sigEW = new THREE.InstancedMesh(bx(0.78, 0.4, 0.4, 0, 6.1, 0), lm, n);
+    this.sig.forEach((s, i) => { const y = g.world.surfaceAt(s[0] + 5, s[1] + 5, 1e4); this.m4.makeTranslation(s[0] + 5, y, s[1] + 5); pole.setMatrixAt(i, this.m4); this.sigNS.setMatrixAt(i, this.m4); this.sigEW.setMatrixAt(i, this.m4); const k = this.cellKey(s[0], s[1]); (this.sigCell.get(k) ?? this.sigCell.set(k, []).get(k)!).push(i); });
+    for (const m of [pole, this.sigNS, this.sigEW]) { m.frustumCulled = false; g.scene.add(m); }
+    this.setQuality(g.quality as any);
+  }
+  setQuality(Q: QualityPreset | string) { if (typeof Q !== "string") this.target = Q.trafficCount; }
+  private cellKey(x: number, z: number) { return Math.floor(x / 96) * 4096 + Math.floor(z / 96); }
+  // 信号相位：true = 该行驶方向为红灯
+  red(i: number, dx: number, dz: number) { const ph = (this.g.weather.hour * 3600 + i * 17) % 56, ns = Math.abs(dz) > Math.abs(dx); return ns ? ph > 25 : ph < 28 || ph > 53; }
+  private redAhead(a: Agent): boolean {
+    const cx = Math.floor(a.x / 96), cz = Math.floor(a.z / 96);
+    for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) { const l = this.sigCell.get((cx + ox) * 4096 + cz + oz); if (!l) continue; for (const i of l) { const sx = this.sig[i][0] - a.x, sz = this.sig[i][1] - a.z, f = sx * a.dx + sz * a.dz, lat = Math.abs(sx * a.dz - sz * a.dx); if (f > 7 && f < 26 && lat < 9 && this.red(i, a.dx, a.dz)) return true; } }
+    return false;
+  }
+  private setEdge(ag: Agent, a: number, b: number, way: number) { const n = this.g.world.nodes, dx = n[b * 3] - n[a * 3], dz = n[b * 3 + 1] - n[a * 3 + 1], l = Math.hypot(dx, dz) || 1; ag.a = a; ag.b = b; ag.way = way; ag.len = l; ag.dx = dx / l; ag.dz = dz / l; }
+  private usable(way: number, rev: boolean, mode: Mode) { const w = this.g.world, f = w.wayFlags[way], c = w.wayClass[way]; if (!w.allows(way, mode)) return false; if (mode === "car") return c <= 6 && !(rev && f & F.oneway); return c <= 9 && !(f & F.steps) && c !== 0; }
+  private spawn(mode: Mode): Agent | null {
+    const g = this.g, w = g.world, pp = g.player.pos, ang = Math.random() * 6.283, r = 160 + Math.random() * 420, x = pp.x + Math.cos(ang) * r, z = pp.z + Math.sin(ang) * r;
+    const hit = w.nearestRoad(x, z, mode, 140, (wy) => this.usable(wy, false, mode) && (mode === "car" ? w.wayClass[wy] <= 5 : true)); if (!hit || Math.hypot(hit.x - pp.x, hit.z - pp.z) < 90) return null;
+    const rev = !(w.wayFlags[hit.way] & F.oneway) && Math.random() < 0.5;
+    const multi = mode === "car" && w.wayWidth[hit.way] / 8 >= 11;
+    const lane = multi && Math.random() < 0.45 ? 1 : 0;
+    const emerg = mode === "car" ? (Math.random() < 0.08 ? 1 : Math.random() < 0.05 ? 2 : 0) : 0;
+    const ag: Agent = { a: 0, b: 0, way: 0, t: 0, len: 1, v: 0, vmax: 0, x: hit.x, y: hit.y, z: hit.z, dx: 0, dz: 1, kind: emerg, col: 0, alive: true, hold: 0, lane, laneOff: lane * 3.1, yieldT: 0 };
+    this.setEdge(ag, rev ? hit.b : hit.a, rev ? hit.a : hit.b, hit.way); ag.t = (rev ? 1 - hit.t : hit.t) * ag.len;
+    const cls = w.wayClass[hit.way]; ag.vmax = mode === "car" ? [22, 19, 14, 12, 10, 7, 5][cls] ?? 6 : 6.5 + Math.random() * 3; ag.v = ag.vmax * 0.7;
+    if (emerg === 1) { ag.col = 0xeef3fa; ag.vmax *= 1.18; }
+    else if (emerg === 2) { ag.col = 0xfff5f5; ag.vmax *= 1.14; }
+    else ag.col = mode === "car" ? CAR_COLS[(Math.random() * CAR_COLS.length) | 0] : RIDER_COLS[(Math.random() * RIDER_COLS.length) | 0];
+    return ag;
+  }
+  honkAt(pos: THREE.Vector3) {
+    for (const a of this.cars) {
+      if (Math.hypot(a.x - pos.x, a.z - pos.z) < 28) { a.yieldT = 1.6; a.lane = a.lane ? 0 : 1; }
+    }
+  }
+  nearestCar(pos: THREE.Vector3, maxD = 5.2): Agent | null {
+    let best: Agent | null = null, bd = maxD;
+    for (const a of this.cars) {
+      const d = Math.hypot(a.x - pos.x, a.z - pos.z);
+      if (d < bd && Math.abs(a.y - pos.y) < 3.5) { bd = d; best = a; }
+    }
+    return best;
+  }
+  hijack(a: Agent): { x: number; z: number; yaw: number; col: number; kind: "car" | "suv" | "sports" } {
+    a.alive = false;
+    const pick = a.col === 0xb3261e || a.col === 0xe8c31a ? "sports" : a.col === 0x1d1f23 || a.col === 0x2e7d5b ? "suv" : "car";
+    return { x: a.x, z: a.z, yaw: Math.atan2(a.dx, a.dz), col: a.col, kind: pick };
+  }
+  private advance(ag: Agent, dt: number, mode: Mode, list: Agent[]) {
+    const g = this.g, w = g.world, n = w.nodes, pp = g.player.pos;
+    let lim = ag.vmax * (mode === "car" ? g.trafficFactor() : 1 - g.weather.cur.rain * 0.3);
+    if (ag.yieldT > 0) { ag.yieldT -= dt; lim *= 0.45; }
+    ag.hold -= dt; if (ag.hold <= 0) { ag.hold = 0.25; (ag as any).stop = this.redAhead(ag); }
+    if ((ag as any).stop && ag.kind === 0) lim = 0;
+    // 跟车、多车道超车变道与避让玩家
+    const gap = mode === "car" ? 9 : 4;
+    const multi = mode === "car" && w.wayWidth[ag.way] / 8 >= 11;
+    for (const o of list) {
+      if (o === ag) continue;
+      const fx = o.x - ag.x, fz = o.z - ag.z, f = fx * ag.dx + fz * ag.dz;
+      if (f > 0.5 && f < gap + ag.v * 1.2 && Math.abs(fx * ag.dz - fz * ag.dx) < 1.7 && o.dx * ag.dx + o.dz * ag.dz > 0.3) {
+        if (multi && o.v < ag.vmax * 0.72 && f > 6 && ag.hold < 0.08) ag.lane = ag.lane ? 0 : 1;
+        lim = Math.min(lim, Math.max(0, o.v - 0.5) * (f / (gap + 2)));
+      }
+    }
+    {
+      const fx = pp.x - ag.x, fz = pp.z - ag.z, f = fx * ag.dx + fz * ag.dz, lat = Math.abs(fx * ag.dz - fz * ag.dx);
+      if (f > 0 && f < gap + 3 + ag.v && lat < 2.2 && Math.abs(pp.y - ag.y) < 3) lim = 0;
+      if (mode === "car" && this.bumpCd <= 0 && Math.hypot(fx, fz) < 2.7 && Math.abs(pp.y - ag.y) < 2.4 && g.vehicles.current && Math.abs(g.vehicles.current.speed) > 12) {
+        this.bumpCd = 2.2;
+        g.vehicles.current.speed *= 0.45;
+        ag.v = 0; ag.yieldT = 2.5;
+        g.sys.gta?.onTrafficCrash?.();
+      }
+    }
+    ag.v += Math.max(-9 * dt, Math.min(2.6 * dt, lim - ag.v)); if (ag.v < 0) ag.v = 0; ag.t += ag.v * dt;
+    while (ag.t >= ag.len) {
+      ag.t -= ag.len; const from = ag.a, at = ag.b; let best = -1, bw = 0, bs = -1e9, cnt = 0;
+      const nb = w.neighbors(at);
+      for (const e of nb) { if (e.to === from || !this.usable(e.way, e.rev, mode)) continue; const ex = n[e.to * 3] - n[at * 3], ez = n[e.to * 3 + 1] - n[at * 3 + 1], l = Math.hypot(ex, ez) || 1, sc = (ex * ag.dx + ez * ag.dz) / l + (e.way === ag.way ? 0.6 : 0) + Math.random() * 0.9 - (w.wayClass[e.way] >= 6 ? 0.8 : 0); cnt++; if (sc > bs) { bs = sc; best = e.to; bw = e.way; } }
+      if (best < 0) { ag.alive = false; return; } this.setEdge(ag, at, best, bw);
+      if (mode === "car") ag.vmax = [22, 19, 14, 12, 10, 7, 5][w.wayClass[bw]] ?? 6;
+    }
+    const a3 = ag.a * 3, b3 = ag.b * 3, k = ag.t / ag.len;
+    const targetLaneOff = multi ? ag.lane * 3.1 : 0;
+    ag.laneOff += (targetLaneOff - ag.laneOff) * Math.min(1, dt * 3.2);
+    const baseOff = mode === "car" ? Math.min(3.2, w.wayWidth[ag.way] / 32 + 0.4) * (w.wayFlags[ag.way] & F.oneway ? 0 : 1) : Math.max(1.2, w.wayWidth[ag.way] / 16 - 1.1);
+    const off = baseOff + (mode === "car" ? ag.laneOff : 0);
+    ag.x = n[a3] + (n[b3] - n[a3]) * k - ag.dz * off; ag.z = n[a3 + 1] + (n[b3 + 1] - n[a3 + 1]) * k + ag.dx * off; ag.y = n[a3 + 2] + (n[b3 + 2] - n[a3 + 2]) * k;
+    if (Math.hypot(ag.x - pp.x, ag.z - pp.z) > 760) ag.alive = false;
+  }
+  private draw(mesh: THREE.InstancedMesh, list: Agent[], lamps?: THREE.InstancedMesh) {
+    let i = 0, si = 0;
+    const flash = Math.floor(performance.now() / 160) % 2 === 0;
+    for (const ag of list) {
+      this.e.set(0, Math.atan2(ag.dx, ag.dz), 0); this.q.setFromEuler(this.e); this.p.set(ag.x, ag.y + 0.04, ag.z); this.m4.compose(this.p, this.q, this.s1);
+      mesh.setMatrixAt(i, this.m4); mesh.setColorAt(i, this.c.setHex(ag.col)); lamps?.setMatrixAt(i, this.m4);
+      if (lamps && ag.kind > 0 && si < 16) {
+        this.sirenMesh.setMatrixAt(si, this.m4);
+        this.sirenMesh.setColorAt(si, this.c.setHex(ag.kind === 1 ? (flash ? 0xff1e24 : 0x1e6cff) : (flash ? 0x1e88ff : 0xffffff)));
+        si++;
+      }
+      i++;
+    }
+    mesh.count = i; mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    if (lamps) {
+      lamps.count = i; lamps.instanceMatrix.needsUpdate = true;
+      this.sirenMesh.count = si; this.sirenMesh.instanceMatrix.needsUpdate = true;
+      if (this.sirenMesh.instanceColor) this.sirenMesh.instanceColor.needsUpdate = true;
+    }
+  }
+  // 玩家载具正前方是否有社会车辆（辅助驾驶减速用）
+  blockedAhead(v: { pos: THREE.Vector3; yaw: number; speed: number }): boolean {
+    const dx = Math.sin(v.yaw), dz = Math.cos(v.yaw); for (const l of [this.cars, this.riders]) for (const o of l) { const fx = o.x - v.pos.x, fz = o.z - v.pos.z, f = fx * dx + fz * dz; if (f > 1 && f < 7 + v.speed * 0.9 && Math.abs(fx * dz - fz * dx) < 1.7 && Math.abs(o.y - v.pos.y) < 3) return true; } return false;
+  }
+  update(dt: number) {
+    if (this.bumpCd > 0) this.bumpCd -= dt;
+    const g = this.g, h = g.weather.hour, d = g.world.districtAt(g.player.pos.x, g.player.pos.z), busy = g.player.locked || !g.started;
+    const tod = h < 5.5 ? 0.18 : h < 7 ? 0.5 : g.isPeak() ? 1.5 : h > 22 ? 0.4 : 1, dk = ({ siming: 1.1, huli: 1.1, jimei: 0.85, haicang: 0.8, tongan: 0.55, xiangan: 0.5, gulangyu: 0 } as any)[d] ?? 0.3, storm = g.weather.outdoorSuspended ? 0.35 : 1;
+    const wantCars = busy ? 0 : Math.min(this.maxCars, Math.round(this.target * tod * dk * storm)), wantRiders = busy ? 0 : Math.min(this.maxRiders, Math.round(this.target * 0.45 * (d === "gulangyu" ? 0 : dk) * (h > 10.5 && h < 13.5 || h > 17 && h < 20 ? 1.5 : 0.7) * (h < 6 ? 0.1 : 1) * storm));
+    this.spawnT -= dt; if (this.spawnT <= 0) { this.spawnT = 0.12; if (this.cars.length < wantCars) { const a = this.spawn("car"); if (a) this.cars.push(a); } if (this.riders.length < wantRiders) { const a = this.spawn("bike"); if (a) this.riders.push(a); } if (this.cars.length > wantCars + 4) this.cars.pop(); if (this.riders.length > wantRiders + 3) this.riders.pop(); }
+    let slow = 0; for (const a of this.cars) { this.advance(a, dt, "car", this.cars); if (a.v < 1.5) slow++; } for (const a of this.riders) this.advance(a, dt, "bike", this.riders);
+    // 原地压缩活跃数组，消除每帧 filter 临时数组 GC 分配
+    let cw = 0; for (let i = 0; i < this.cars.length; i++) if (this.cars[i].alive) this.cars[cw++] = this.cars[i]; this.cars.length = cw;
+    let rw = 0; for (let i = 0; i < this.riders.length; i++) if (this.riders[i].alive) this.riders[rw++] = this.riders[i]; this.riders.length = rw;
+    this.count = cw + rw; this.jam = cw ? slow / cw : 0;
+    this.draw(this.carMesh, this.cars, this.lampMesh); this.draw(this.riderMesh, this.riders); this.lampMesh.visible = g.weather.night > 0.25 || g.weather.cur.rain > 0.5;
+    this.sigT -= dt; if (this.sigT <= 0) {
+      this.sigT = 0.5;
+      const cam = g.camera.position;
+      let dirty = false;
+      for (let i = 0; i < this.sig.length; i++) {
+        if (Math.abs(this.sig[i][0] - cam.x) > 1000 || Math.abs(this.sig[i][1] - cam.z) > 1000) continue;
+        this.sigNS.setColorAt(i, this.c.setHex(this.red(i, 0, 1) ? 0xff2a1a : 0x25e86a));
+        this.sigEW.setColorAt(i, this.c.setHex(this.red(i, 1, 0) ? 0xff2a1a : 0x25e86a));
+        dirty = true;
+      }
+      if (dirty && this.sigNS.instanceColor && this.sigEW.instanceColor) { this.sigNS.instanceColor.needsUpdate = true; this.sigEW.instanceColor.needsUpdate = true; }
+    }
+  }
+}

@@ -1,0 +1,187 @@
+{
+ "source": "Wikidata (CC0 1.0)",
+ "api": "https://www.wikidata.org/w/api.php",
+ "retrieved_at": "2026-11-25T16:35:34+00:00",
+ "items": [
+  {
+   "query": "八卦楼",
+   "qid": "Q2360468",
+   "label": "鼓浪屿管风琴博物馆",
+   "label_en": "Gulangyu Organ Museum",
+   "lon": 118.078889,
+   "lat": 24.46
+  },
+  {
+   "query": "菽庄花园",
+   "qid": "Q123101932",
+   "label": "菽庄花园",
+   "label_en": "Shuzhuang Garden",
+   "lon": 118.06453888888889,
+   "lat": 24.441569444444443
+  },
+  {
+   "query": "胡里山炮台",
+   "qid": "Q15903382",
+   "label": "胡里山炮台",
+   "label_en": "Hulishan Fort",
+   "lon": 118.101654,
+   "lat": 24.430961
+  },
+  {
+   "query": "南普陀寺",
+   "qid": "Q2416831",
+   "label": "南普陀寺",
+   "label_en": "South Putuo Temple",
+   "lon": 118.09161,
+   "lat": 24.4431
+  },
+  {
+   "query": "沙坡尾",
+   "qid": "Q108057123",
+   "label": "沙坡尾站",
+   "label_en": "Shapowei station",
+   "lon": 118.08028,
+   "lat": 24.44475
+  },
+  {
+   "query": "厦门国际邮轮中心",
+   "qid": "Q116234512",
+   "label": "厦门国际邮轮中心",
+   "label_en": "Xiamen International Cruise Terminal",
+   "lon": 118.070126,
+   "lat": 24.485138
+  },
+  {
+   "query": "五缘湾",
+   "qid": "Q82288444",
+   "label": "五缘湾站",
+   "label_en": "Wuyuanwan station",
+   "lon": 118.1600734,
+   "lat": 24.5366413
+  },
+  {
+   "query": "集美学村",
+   "qid": "Q28417818",
+   "label": "集美学村站",
+   "label_en": "Jimei School Village Station",
+   "lon": 118.087452,
+   "lat": 24.566552
+  },
+  {
+   "query": "厦门北站",
+   "qid": "Q8044109",
+   "label": "厦门北站",
+   "label_en": "Xiamen North railway station",
+   "lon": 118.069,
+   "lat": 24.6388
+  },
+  {
+   "query": "厦门大桥",
+   "qid": "Q10911431",
+   "label": "厦门大桥",
+   "label_en": "Xiamen Bridge",
+   "lon": 118.09625,
+   "lat": 24.56053
+  },
+  {
+   "query": "杏林大桥",
+   "qid": "Q11098468",
+   "label": "杏林大桥",
+   "label_en": "Xinglin Bridge",
+   "lon": 118.0815,
+   "lat": 24.561
+  },
+  {
+   "query": "翔安大桥",
+   "qid": "Q119093601",
+   "label": "翔安大桥",
+   "label_en": "Xiang'an Bridge",
+   "lon": 118.17193,
+   "lat": 24.56085
+  },
+  {
+   "query": "厦门翔安国际机场",
+   "qid": "Q10911447",
+   "label": "厦门翔安国际机场",
+   "label_en": "Xiamen Xiang'an International Airport",
+   "lon": 118.35333333,
+   "lat": 24.55361111
+  },
+  {
+   "query": "大嶝岛",
+   "qid": "Q10935216",
+   "label": "大嶝岛",
+   "label_en": "Dadeng Island",
+   "lon": 118.32083333333,
+   "lat": 24.559166666667
+  },
+  {
+   "query": "翔安隧道",
+   "qid": "Q15944564",
+   "label": "翔安隧道",
+   "label_en": "Xiang'an Tunnel",
+   "lon": 118.201389,
+   "lat": 24.540278
+  },
+  {
+   "query": "演武大桥",
+   "qid": "Q15942041",
+   "label": "演武大桥",
+   "label_en": "Yanwu Bridge",
+   "lon": 118.08551,
+   "lat": 24.43561
+  },
+  {
+   "query": "厦门世茂海峡大厦",
+   "qid": "Q60989686",
+   "label": "厦门世茂海峡大厦",
+   "label_en": "Shimao Cross-Strait Plaza",
+   "lon": 118.08361111111111,
+   "lat": 24.438333333333333
+  },
+  {
+   "query": "万石植物园",
+   "qid": "Q74703619",
+   "label": "厦门市园林植物园",
+   "label_en": "Xiamen Botanical Garden",
+   "lon": 118.0908321,
+   "lat": 24.4534366
+  },
+  {
+   "query": "厦门火车站",
+   "qid": "Q108057188",
+   "label": "厦门火车站",
+   "label_en": "Xiamen Railway Station",
+   "lon": 118.10971,
+   "lat": 24.47187
+  }
+ ],
+ "not_found": [
+  "鼓浪石",
+  "同安影视城",
+  "椰风寨",
+  "日光岩",
+  "鼓浪屿钢琴博物馆",
+  "厦门大学",
+  "曾厝垵",
+  "中山路步行街",
+  "厦门国际会展中心",
+  "五缘湾湿地公园",
+  "嘉庚公园",
+  "厦门园林博览苑",
+  "海沧大桥",
+  "集美大桥",
+  "天竺山森林公园",
+  "梵天寺",
+  "厦门方特梦幻王国",
+  "小嶝岛",
+  "鼓浪屿",
+  "厦门高崎国际机场",
+  "白城沙滩",
+  "龙舟池",
+  "同安孔庙",
+  "鳌园",
+  "厦门科技馆",
+  "环岛路"
+ ]
+}

@@ -1,0 +1,55 @@
+{
+  "generator": "Blender 5.1.1 (tools/assets/build_npcs.py)",
+  "models": [
+    {
+      "file": "npc_casual.glb",
+      "verts": 670,
+      "tris": 1240,
+      "bytes": 41884,
+      "id": "npc_casual",
+      "name": "滨海游客与休闲市民",
+      "kinds": [
+        "tourist",
+        "beach",
+        "jogger"
+      ]
+    },
+    {
+      "file": "npc_commuter.glb",
+      "verts": 574,
+      "tris": 1056,
+      "bytes": 37992,
+      "id": "npc_commuter",
+      "name": "地铁上班族与城市通勤者",
+      "kinds": [
+        "commuter",
+        "student",
+        "local",
+        "traveller"
+      ]
+    },
+    {
+      "file": "npc_rider.glb",
+      "verts": 702,
+      "tris": 1308,
+      "bytes": 43276,
+      "id": "npc_rider",
+      "name": "外卖骑手与城市快递员",
+      "kinds": [
+        "rider",
+        "courier"
+      ]
+    },
+    {
+      "file": "npc_staff.glb",
+      "verts": 656,
+      "tris": 1208,
+      "bytes": 43056,
+      "id": "npc_staff",
+      "name": "机场与交通枢纽工作人员",
+      "kinds": [
+        "staff"
+      ]
+    }
+  ]
+}

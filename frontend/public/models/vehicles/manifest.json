@@ -1,0 +1,61 @@
+{
+  "generator": "Blender 5.1.1 (tools/assets/build_vehicles.py)",
+  "models": [
+    {
+      "file": "car.glb",
+      "verts": 2640,
+      "tris": 4656,
+      "bytes": 176732,
+      "id": "car"
+    },
+    {
+      "file": "van.glb",
+      "verts": 2492,
+      "tris": 4360,
+      "bytes": 180488,
+      "id": "van"
+    },
+    {
+      "file": "ebike.glb",
+      "verts": 1544,
+      "tris": 2760,
+      "bytes": 84464,
+      "id": "ebike"
+    },
+    {
+      "file": "bicycle.glb",
+      "verts": 1048,
+      "tris": 1756,
+      "bytes": 65416,
+      "id": "bicycle"
+    },
+    {
+      "file": "ferry.glb",
+      "verts": 1340,
+      "tris": 2520,
+      "bytes": 138864,
+      "id": "ferry"
+    },
+    {
+      "file": "airliner.glb",
+      "verts": 2832,
+      "tris": 4944,
+      "bytes": 185972,
+      "id": "airliner"
+    },
+    {
+      "file": "metro_train.glb",
+      "verts": 1632,
+      "tris": 3080,
+      "bytes": 97896,
+      "id": "metro_train"
+    },
+    {
+      "file": "player_avatar.glb",
+      "verts": 2220,
+      "tris": 4264,
+      "bytes": 99404,
+      "id": "player_avatar"
+    }
+  ]
+}

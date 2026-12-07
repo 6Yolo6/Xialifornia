@@ -1,0 +1,537 @@
+{
+  "ok": true,
+  "heroes": [
+    {
+      "id": "hulishan_fort",
+      "name": "胡里山炮台（克虏伯海岸大炮）",
+      "x": 160.4,
+      "z": 9798.2,
+      "ground": 17.2,
+      "baseY": 17.2,
+      "minY": 11.7,
+      "maxY": 25.3,
+      "size": [
+        39.7,
+        13.7,
+        39.7
+      ],
+      "meshes": 41
+    },
+    {
+      "id": "xmu_jiageng",
+      "name": "厦门大学 · 嘉庚主楼群（颂恩楼）",
+      "x": -971.5,
+      "z": 8933.8,
+      "ground": 10.3,
+      "baseY": 10.3,
+      "minY": 4.3,
+      "maxY": 93.6,
+      "size": [
+        191.9,
+        89.3,
+        113.3
+      ],
+      "meshes": 92
+    },
+    {
+      "id": "nanputuo_hall",
+      "name": "南普陀寺（大雄宝殿与万寿塔）",
+      "x": -861.6,
+      "z": 8500.3,
+      "ground": 15.1,
+      "baseY": 15.1,
+      "minY": 9.4,
+      "maxY": 37.7,
+      "size": [
+        53.8,
+        28.3,
+        29.9
+      ],
+      "meshes": 68
+    },
+    {
+      "id": "twin_towers",
+      "name": "世茂海峡大厦（厦门双子塔）",
+      "x": -1643.9,
+      "z": 9049.8,
+      "ground": 8.7,
+      "baseY": 8.7,
+      "minY": 2.7,
+      "maxY": 342,
+      "size": [
+        168.8,
+        339.3,
+        175.7
+      ],
+      "meshes": 41
+    },
+    {
+      "id": "yanwu_deck",
+      "name": "演武大桥观景平台",
+      "x": -1701.2,
+      "z": 9175.7,
+      "ground": -1.1,
+      "baseY": 0,
+      "minY": -5.5,
+      "maxY": 17.6,
+      "size": [
+        91.2,
+        23.1,
+        92.2
+      ],
+      "meshes": 125
+    },
+    {
+      "id": "shapowei_dock",
+      "name": "沙坡尾避风坞与艺术西区",
+      "x": -1768,
+      "z": 8692,
+      "ground": 0.4,
+      "baseY": 0,
+      "minY": -2.4,
+      "maxY": 13,
+      "size": [
+        79.9,
+        15.4,
+        79.9
+      ],
+      "meshes": 191
+    },
+    {
+      "id": "zengcuoan_gate",
+      "name": "曾厝垵文创村牌坊",
+      "x": 2064.2,
+      "z": 10178.1,
+      "ground": 9.4,
+      "baseY": 9.4,
+      "minY": 7.8,
+      "maxY": 25.6,
+      "size": [
+        46.4,
+        17.8,
+        38.3
+      ],
+      "meshes": 123
+    },
+    {
+      "id": "zhongshan_arcade",
+      "name": "中山路步行街（南洋骑楼牌坊与历史骑楼街群）",
+      "x": -2441.6,
+      "z": 7014.3,
+      "ground": 15.7,
+      "baseY": 15.3,
+      "minY": 15.3,
+      "maxY": 35.3,
+      "size": [
+        51.5,
+        20,
+        33.3
+      ],
+      "meshes": 190
+    },
+    {
+      "id": "gulangyu_shuzhuang",
+      "name": "鼓浪屿菽庄花园·四十四桥与钢琴博物馆",
+      "x": -3622,
+      "z": 8692,
+      "ground": 3.2,
+      "baseY": 3.2,
+      "minY": -5.4,
+      "maxY": 19.7,
+      "size": [
+        66.1,
+        25.1,
+        27
+      ],
+      "meshes": 63
+    },
+    {
+      "id": "sunlight_rock_pavilion",
+      "name": "鼓浪屿 · 日光岩顶亭",
+      "x": -3827.1,
+      "z": 8347.6,
+      "ground": 47.6,
+      "baseY": 47.6,
+      "minY": 37.4,
+      "maxY": 63.2,
+      "size": [
+        21.2,
+        25.9,
+        16.6
+      ],
+      "meshes": 29
+    },
+    {
+      "id": "sanqiutian_pier",
+      "name": "鼓浪屿三丘田码头·南洋候船亭与海滨大钢琴",
+      "x": -3538,
+      "z": 7420,
+      "ground": 2.6,
+      "baseY": 2.6,
+      "minY": 0.4,
+      "maxY": 20.1,
+      "size": [
+        30.4,
+        19.7,
+        27.6
+      ],
+      "meshes": 60
+    },
+    {
+      "id": "bagua_building",
+      "name": "八卦楼（鼓浪屿风琴博物馆）",
+      "x": -3720.8,
+      "z": 7737.8,
+      "ground": 25.1,
+      "baseY": 25.1,
+      "minY": 18.1,
+      "maxY": 62.3,
+      "size": [
+        65,
+        44.2,
+        65
+      ],
+      "meshes": 186
+    },
+    {
+      "id": "xiamen_station",
+      "name": "厦门火车站·白鹭展翅南站房",
+      "x": 1125.2,
+      "z": 5501.1,
+      "ground": 18,
+      "baseY": 18,
+      "minY": 15.6,
+      "maxY": 52.3,
+      "size": [
+        120.2,
+        36.7,
+        125.3
+      ],
+      "meshes": 58
+    },
+    {
+      "id": "xiamen_tower_green",
+      "name": "厦门绿发新时代广场（340 m）",
+      "x": -2983.9,
+      "z": 5810.8,
+      "ground": 3,
+      "baseY": 3,
+      "minY": -1,
+      "maxY": 359,
+      "size": [
+        90.5,
+        360,
+        90.5
+      ],
+      "meshes": 15
+    },
+    {
+      "id": "dongdu_ferry_terminal",
+      "name": "东渡邮轮中心·厦鼓码头候船大厅",
+      "x": -3042,
+      "z": 4138,
+      "ground": 1,
+      "baseY": 1,
+      "minY": -1.4,
+      "maxY": 20.5,
+      "size": [
+        30.8,
+        21.9,
+        42.3
+      ],
+      "meshes": 33
+    },
+    {
+      "id": "huandao_yefengzhai",
+      "name": "环岛路椰风寨·海滨冲浪风帆广场",
+      "x": 6505,
+      "z": 7745,
+      "ground": 4.1,
+      "baseY": 4.1,
+      "minY": 1.5,
+      "maxY": 19.6,
+      "size": [
+        33.9,
+        18,
+        33.9
+      ],
+      "meshes": 39
+    },
+    {
+      "id": "haicang_bridge",
+      "name": "海沧大桥（悬索桥双索塔与主缆）",
+      "x": -3225,
+      "z": 2537.5,
+      "ground": -4.1,
+      "baseY": 0,
+      "minY": -12,
+      "maxY": 147.5,
+      "size": [
+        1136.8,
+        159.5,
+        75.8
+      ],
+      "meshes": 110
+    },
+    {
+      "id": "haicang_bay_plaza",
+      "name": "海沧湾公园·海岸双帆广场",
+      "x": -6538.6,
+      "z": 4787.5,
+      "ground": 3,
+      "baseY": 3,
+      "minY": 0.6,
+      "maxY": 32.9,
+      "size": [
+        45.3,
+        32.3,
+        45.3
+      ],
+      "meshes": 62
+    },
+    {
+      "id": "xiamen_convention",
+      "name": "厦门国际会展中心（海浪双翼展馆）",
+      "x": 7953,
+      "z": 5569.2,
+      "ground": 23.9,
+      "baseY": 23.9,
+      "minY": 17.9,
+      "maxY": 70.8,
+      "size": [
+        281.9,
+        52.9,
+        384
+      ],
+      "meshes": 70
+    },
+    {
+      "id": "wuyuan_wetland_maze",
+      "name": "五缘湾湿地公园·水上迷宫与黑天鹅观鸟亭",
+      "x": 7960,
+      "z": 70,
+      "ground": 6.2,
+      "baseY": 6.2,
+      "minY": 3.5,
+      "maxY": 18,
+      "size": [
+        42,
+        14.5,
+        42
+      ],
+      "meshes": 120
+    },
+    {
+      "id": "wuyuan_marina",
+      "name": "五缘湾帆船港（红白海湾灯塔、游艇栈桥与帆船泊位群）",
+      "x": 7418,
+      "z": -975,
+      "ground": 2,
+      "baseY": 0,
+      "minY": -5.5,
+      "maxY": 32.1,
+      "size": [
+        56,
+        37.6,
+        102.4
+      ],
+      "meshes": 145
+    },
+    {
+      "id": "xiamen_bridge",
+      "name": "厦门大桥跨海主跨",
+      "x": -266.5,
+      "z": -4379.5,
+      "ground": -6.3,
+      "baseY": 0,
+      "minY": -8.5,
+      "maxY": 69.9,
+      "size": [
+        126.7,
+        78.4,
+        125.6
+      ],
+      "meshes": 135
+    },
+    {
+      "id": "xinglin_bridge",
+      "name": "杏林大桥（双钻石A形跨海斜拉索塔）",
+      "x": -1860.3,
+      "z": -4550,
+      "ground": -5.8,
+      "baseY": 0,
+      "minY": -11,
+      "maxY": 142.3,
+      "size": [
+        654.6,
+        153.3,
+        330.1
+      ],
+      "meshes": 108
+    },
+    {
+      "id": "jimei_dragon_boat",
+      "name": "集美龙舟池水榭与龙舟",
+      "x": -520,
+      "z": -5248,
+      "ground": 5.5,
+      "baseY": 5.5,
+      "minY": 3.6,
+      "maxY": 24,
+      "size": [
+        65.2,
+        20.4,
+        59.7
+      ],
+      "meshes": 205
+    },
+    {
+      "id": "nanxun_building",
+      "name": "集美学村 · 南薰楼（嘉庚建筑）",
+      "x": -170.2,
+      "z": -5289.9,
+      "ground": 12.5,
+      "baseY": 12.5,
+      "minY": 6,
+      "maxY": 64.2,
+      "size": [
+        66.1,
+        58.2,
+        23.4
+      ],
+      "meshes": 79
+    },
+    {
+      "id": "jimei_bridge",
+      "name": "集美大桥（海上双斜拉门形索塔与拉索）",
+      "x": 2492,
+      "z": -5968,
+      "ground": -13,
+      "baseY": 0,
+      "minY": -12,
+      "maxY": 127.6,
+      "size": [
+        456.2,
+        139.6,
+        489.9
+      ],
+      "meshes": 106
+    },
+    {
+      "id": "xiangan_bridge",
+      "name": "翔安大桥（海浪钢箱拱门跨海主跨）",
+      "x": 7381.8,
+      "z": -4600.4,
+      "ground": -12.7,
+      "baseY": 0,
+      "minY": -12,
+      "maxY": 108.5,
+      "size": [
+        368.4,
+        120.5,
+        343.6
+      ],
+      "meshes": 59
+    },
+    {
+      "id": "jimei_yuanboyuan",
+      "name": "集美园博苑·杏林阁宝塔",
+      "x": -3185.6,
+      "z": -6990.2,
+      "ground": 3,
+      "baseY": 3,
+      "minY": 0.5,
+      "maxY": 65.7,
+      "size": [
+        39.5,
+        65.2,
+        39.5
+      ],
+      "meshes": 193
+    },
+    {
+      "id": "xiamen_north_station",
+      "name": "厦门北站·闽南飞翼站房",
+      "x": -3175.4,
+      "z": -13263.3,
+      "ground": 24.3,
+      "baseY": 24.3,
+      "minY": 20.8,
+      "maxY": 58,
+      "size": [
+        144.2,
+        37.2,
+        91
+      ],
+      "meshes": 116
+    },
+    {
+      "id": "tongan_fantian_temple",
+      "name": "同安梵天寺·千年古刹与婆罗门佛塔",
+      "x": 5405.4,
+      "z": -24675.1,
+      "ground": 25.8,
+      "baseY": 25.8,
+      "minY": 22.3,
+      "maxY": 53.2,
+      "size": [
+        63.1,
+        30.9,
+        57.9
+      ],
+      "meshes": 90
+    },
+    {
+      "id": "tongan_film_city",
+      "name": "同安影视城·太和殿皇宫建筑群",
+      "x": 5948,
+      "z": -24668,
+      "ground": 10.9,
+      "baseY": 10.9,
+      "minY": 7.4,
+      "maxY": 38.8,
+      "size": [
+        65.1,
+        31.3,
+        59
+      ],
+      "meshes": 99
+    }
+  ],
+  "vehicles": {
+    "npcs": {
+      "cx": -19.683796862250237,
+      "cy": 12.026005876394107,
+      "cz": 9508.226469671245,
+      "count": 35,
+      "mix": {
+        "beach": 10,
+        "local": 8,
+        "tourist": 11,
+        "rider": 2,
+        "student": 1,
+        "commuter": 2,
+        "staff": 1
+      }
+    }
+  },
+  "shots": [
+    "model-xiamen-north-day.jpg",
+    "model-xiamen-north-night.jpg",
+    "model-xiamen-station.jpg",
+    "model-haicang-bay.jpg",
+    "model-fantian-temple.jpg",
+    "model-tongan-film-city.jpg",
+    "model-dongdu-terminal.jpg",
+    "model-sanqiutian-pier.jpg",
+    "model-xiangan-atc.jpg",
+    "model-xiangan-gtc.jpg",
+    "model-shuzhuang.jpg",
+    "model-yuanboyuan.jpg",
+    "model-yefengzhai.jpg",
+    "model-wuyuan-wetland.jpg",
+    "model-npcs-lineup.jpg"
+  ],
+  "errors": [],
+  "warnings": []
+}
