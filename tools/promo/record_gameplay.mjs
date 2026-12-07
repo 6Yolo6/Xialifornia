@@ -99,11 +99,15 @@ const receiver = http.createServer((req, res) => {
 await new Promise((resolve) => receiver.listen(0, "127.0.0.1", resolve));
 const uploadBase = `http://127.0.0.1:${receiver.address().port}/save`;
 
-const npxCmd = process.platform === "win32" ? "npx.cmd" : "npx";
-const server = spawn(npxCmd, ["vite", "preview", "--host", "127.0.0.1", "--port", String(PREVIEW_PORT), "--strictPort"], {
+const viteCli = path.join(path.dirname(require.resolve("vite/package.json")), "bin", "vite.js");
+const server = spawn(process.execPath, [viteCli, "preview", "--host", "127.0.0.1", "--port", String(PREVIEW_PORT), "--strictPort"], {
   cwd: FRONTEND,
-  stdio: "ignore",
+  stdio: ["ignore", "ignore", "pipe"],
+  windowsHide: true,
 });
+let serverError = "";
+server.stderr.on("data", (data) => { serverError += data.toString(); });
+server.on("error", (error) => { serverError += error.message; });
 
 // 清理旧的同类扩展名避免混淆
 function cleanOldClip(baseName) {
@@ -116,7 +120,7 @@ function cleanOldClip(baseName) {
 let browser;
 try {
   if (!(await waitServer(PREVIEW_URL, 30000))) {
-    throw new Error(`Vite preview did not start on ${PREVIEW_URL}`);
+    throw new Error(`Vite preview did not start on ${PREVIEW_URL}: ${serverError}`);
   }
 
   const launchArgs = [
@@ -232,7 +236,7 @@ try {
       "-f", "image2pipe", "-vcodec", "mjpeg", "-r", String(FPS), "-i", "-",
       "-c:v", "libx264", "-preset", "fast", "-crf", "14", "-pix_fmt", "yuv420p",
       outPath,
-    ], { stdio: ["pipe", "ignore", "pipe"] });
+    ], { stdio: ["pipe", "ignore", "pipe"], windowsHide: true });
 
     let ffErr = "";
     ff.stderr.on("data", (d) => { ffErr += d.toString(); });

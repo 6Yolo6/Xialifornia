@@ -19,7 +19,7 @@
 ## 实机宣传片与一键重录
 
 - **直接下载观看**：[1080p 高清原片（64.77 MB）](https://github.com/6Yolo6/Xialifornia/releases/download/v0.1.0/Xialifornia-Promo-v0.1.mp4) · [720p 轻量分享版（7.67 MB）](https://github.com/6Yolo6/Xialifornia/releases/download/v0.1.0/Xialifornia-Promo-v0.1-lite.mp4) · [离线试玩包 v0.1.0](https://github.com/6Yolo6/Xialifornia/releases/tag/v0.1.0)
-- **在新主机一键生成零卡顿 60fps 宣传片**（需已安装 Node.js、Python 3.10+、FFmpeg 与 Chrome/Edge；若缺少 `frontend/public/data/` 地图包会自动从 Release 拉取）：
+- **在新主机一键生成零卡顿 60fps 宣传片**（需已安装 Node.js 20.11+、Python 3.10+、FFmpeg 与 Chrome/Edge；若缺少 `frontend/public/data/` 地图包会自动从 Release 拉取）：
   - **Windows**：直接双击 `tools\promo\一键生成宣传片.bat`，或在终端执行：
     ```powershell
     powershell -ExecutionPolicy Bypass -File tools\promo\run_promo.ps1 -Mode frame-step -Fps 60 -Quality ultra
@@ -28,7 +28,9 @@
     ```bash
     bash tools/promo/run_promo.sh frame-step 60 ultra
     ```
-  - 支持两种录制模式：`frame-step`（逐帧锁帧模式，任意硬件 100% 零掉帧零卡顿）与 `realtime`（高配独显实时 60fps 极速录屏）。成片输出到 `docs/promo/`。
+  - Windows 启动入口使用 ASCII 批处理，中文菜单在 UTF-8 BOM 编码的 PowerShell 脚本中显示，兼容系统自带的 Windows PowerShell 5.1。保存该 `.ps1` 时请保留 UTF-8 BOM。
+  - 可先执行 `powershell -NoProfile -ExecutionPolicy Bypass -File tools\promo\run_promo.ps1 -CheckOnly` 检查基础工具。FFmpeg 可加入 PATH，也可将 `ffmpeg.exe` 和 `ffprobe.exe` 放在 `tools/promo/work/ffmpeg/bin/`，脚本会自动使用。
+  - 支持两种录制模式：`frame-step`（逐帧采集并按指定帧率编码，生成耗时取决于本机性能）与 `realtime`（高配独显实时 60fps 极速录屏）。成片输出到 `docs/promo/`。
 
 > 这是一个可玩的原型，不是成品。哪些做完了、哪些没做、哪些内容不是真实数据，见 [docs/development-plan.md](docs/development-plan.md) 和 [docs/data-sources.md](docs/data-sources.md)。
 

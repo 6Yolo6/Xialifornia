@@ -1,0 +1,2 @@
+tools/promo/*.bat text eol=crlf
+tools/promo/*.ps1 text eol=crlf

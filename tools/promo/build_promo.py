@@ -602,7 +602,7 @@ def main():
     end_slate = OV_DIR / "end_slate.jpg"
     make_end_slate(end_slate)
 
-    print("=== Step 2: Rendering normalized 1080p30 segments synced to 116 BPM ===", flush=True)
+    print(f"=== Step 2: Rendering normalized 1080p{FPS} segments synced to 116 BPM ===", flush=True)
     XF = 0.45  # crossfade overlap between major acts
 
     # Beat-synced timeline (each entry: (seg_path, visible_duration_s, xfade_after_s, xfade_type))
