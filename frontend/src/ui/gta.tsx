@@ -1,4 +1,4 @@
-// GTA 沙盒 & 4S 豪车展厅面板：休闲/GTA 模式切换、5 星通缉管理、海陆空载具提车与定制车漆、可步入室内直达、4 项开放世界活动。
+// GTA 沙盒 & 4S 豪车展厅面板：休闲/GTA 模式切换、5 星通缉管理、海陆空载具提车与定制车漆、可步入室内直达、5 项开放世界挑战、特技跳台与测速门进度。
 import type { Game } from "../game/Game";
 import type { VehicleKind } from "../characters/models";
 import { PAINTS, GtaSandbox } from "../gta/gta";
@@ -64,6 +64,19 @@ export function GtaPanel({ game: g }: { game: Game }) {
               </button>
             ))}
           </div>
+
+          <h4>滨海 3D 测速门（{gta.trapsDone} / {gta.speedTraps.length}）</h4>
+          <div className="gta-mini-list">
+            {gta.speedTraps.map((t) => (
+              <div key={t.id} className={"gta-mini-row" + (t.done ? " done" : "")}>
+                <span>{t.done ? "✔ " : "⚡ "}{t.name}{t.bestKmh > 0 ? ` (${t.bestKmh} km/h)` : ` (${t.targetKmh} km/h)`}</span>
+                <div>
+                  <button onClick={() => gta.navToTrap(t.id)}>导航</button>
+                  <button onClick={() => gta.teleportToTrap(t.id)}>冲刺</button>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
 
         <div className="gta-col">
@@ -83,6 +96,10 @@ export function GtaPanel({ game: g }: { game: Game }) {
               <b>🏁 环岛路滨海飙车赛</b>
               <small>GT-X 超跑 · 3 辆 AI 竞速对手 · 奖金 ¥2,500</small>
             </button>
+            <button className="gta-card" onClick={() => gta.startMission("drift_master")}>
+              <b>🔥 环岛漂移大师赛</b>
+              <small>GT-X 超跑 · 75 秒漂移积分冲刺 3,000 pts · 奖金 ¥2,800</small>
+            </button>
             <button className="gta-card" onClick={() => gta.startMission("bridge_heist")}>
               <b>🚨 跨海通道限时押运</b>
               <small>全地形 SUV · 2 星警车追击突围 · 奖金 ¥3,200</small>
@@ -99,7 +116,20 @@ export function GtaPanel({ game: g }: { game: Game }) {
           {gta.mission && (
             <button className="gta-abort" onClick={() => gta.stopMission()}>取消当前活动：{gta.mission.title}</button>
           )}
-          <p className="gta-note">操作提示：Space 手刹漂移 / 直升机爬升 · C/Ctrl 直升机下降 · F 空中跳伞 · H 鸣笛 · 靠近社会车辆按 E 征用。</p>
+
+          <h4>特技飞跃跳台（{gta.stuntsDone} / {gta.stuntRamps.length}）</h4>
+          <div className="gta-mini-list">
+            {gta.stuntRamps.map((r) => (
+              <div key={r.id} className={"gta-mini-row" + (r.done ? " done" : "")}>
+                <span>{r.done ? "✔ " : "🚀 "}{r.name}{r.bestDist > 0 ? ` (${r.bestDist} m)` : ` (${r.targetDist} m)`}</span>
+                <div>
+                  <button onClick={() => gta.navToRamp(r.id)}>导航</button>
+                  <button onClick={() => gta.teleportToRamp(r.id)}>助跑</button>
+                </div>
+              </div>
+            ))}
+          </div>
+          <p className="gta-note">操作提示：Shift 氮气加速 · Space 手刹漂移 / 直升机爬升 · C/Q 下降 · F 跳伞 · H 鸣笛 · E 征用车辆。</p>
         </div>
       </div>
     </Panel>

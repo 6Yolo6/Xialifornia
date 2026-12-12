@@ -12,26 +12,6 @@ import { VehicleVFX } from "./vfx";
 
 const GLB_VEHICLES = new Set<VehicleKind>(["bicycle", "ebike", "van", "car"]);
 
-interface SpeedTrap {
-  id: string;
-  name: string;
-  x: number;
-  z: number;
-  r2: number;
-  targetKmh: number;
-  bestKmh: number;
-  cd: number;
-}
-
-const makeSpeedTraps = (): SpeedTrap[] => [
-  { id: "baicheng", name: "演武大桥·白城观海测速点", x: -37, z: 9604, r2: 65 * 65, targetKmh: 95, bestKmh: 0, cd: 0 },
-  { id: "huandao", name: "环岛路·曾厝垵弯道测速点", x: 1494, z: 9897, r2: 75 * 75, targetKmh: 115, bestKmh: 0, cd: 0 },
-  { id: "yefeng", name: "环岛路·椰风寨极速直道", x: 6451, z: 7695, r2: 80 * 80, targetKmh: 130, bestKmh: 0, cd: 0 },
-  { id: "huizhan", name: "厦门会展中心滨海大道", x: 7865, z: 5946, r2: 80 * 80, targetKmh: 120, bestKmh: 0, cd: 0 },
-  { id: "haicang", name: "海沧大桥·跨海主跨测速点", x: -3939, z: 2507, r2: 95 * 95, targetKmh: 125, bestKmh: 0, cd: 0 },
-  { id: "guanyin", name: "观音山·黄金海岸冲刺段", x: 9653, z: 1912, r2: 80 * 80, targetKmh: 120, bestKmh: 0, cd: 0 },
-];
-
 export class Vehicle {
   mesh: THREE.Group; pos = new THREE.Vector3(); yaw = 0; speed = 0; latSpeed = 0; vy = 0; steer = 0; battery = 1; odo = 0; cargo = 0;
   spec: (typeof CONFIG.vehicles)[VehicleKind]; onRoad = true; roadCheck = 0; pitch = 0; suspPitch = 0; suspRoll = 0;
@@ -40,6 +20,7 @@ export class Vehicle {
   nitro = 1; boosting = false; wheelSpin = 0;
   driftScore = 0; driftMult = 1; driftTime = 0; driftHold = 0;
   wingPitch = 0;
+  airborne = false; airTime = 0; airPeakY = 0; airStartX = 0; airStartZ = 0; airDist = 0; airRampId: string | null = null; rampCooldown = 0;
   // Cached sub-part references so sync()/driveHeli() avoid per-frame scene-graph traversals
   private _partsSig = -1;
   brakeLightMats: THREE.MeshBasicMaterial[] = [];
@@ -110,8 +91,6 @@ export class Vehicles {
   private vfx: VehicleVFX;
   private vfxTimer = 0;
   private nearMissCd = 0;
-  private trapTimer = 0;
-  private speedTraps: SpeedTrap[] = makeSpeedTraps();
   boostFactor = 0;
   constructor(private g: Game) {
     this.vfx = new VehicleVFX(g.scene);
@@ -212,7 +191,7 @@ export class Vehicles {
         const gy = Math.max(this.g.groundAt(v.pos.x, v.pos.z, v.pos.y), env.uSea.value);
         v.pos.y = gy;
       }
-      v.speed = 0; v.latSpeed = 0; v.vy = 0; v.drifting = false;
+      v.speed = 0; v.latSpeed = 0; v.vy = 0; v.drifting = false; v.airborne = false; v.airDist = 0; v.airTime = 0; v.airRampId = null;
       this.sync(v);
       this.current = null;
       return;
@@ -226,7 +205,7 @@ export class Vehicles {
       v.pos.y = gy; v.speed = 0; v.vy = 0;
     }
     if (Math.abs(v.speed) > 3) { store.toast("请先减速停车。", "warn", 2); return; }
-    v.speed = 0; v.latSpeed = 0; v.drifting = false; this.current = null;
+    v.speed = 0; v.latSpeed = 0; v.drifting = false; v.airborne = false; v.airDist = 0; v.airTime = 0; v.airRampId = null; this.current = null;
     const p = this.g.player;
     if (v.isSea) {
       let lx = v.pos.x + Math.cos(v.yaw) * 2.4, lz = v.pos.z - Math.sin(v.yaw) * 2.4, ly = v.pos.y + 0.2;
@@ -381,9 +360,26 @@ export class Vehicles {
     }
   }
 
+  launchStunt(v: Vehicle, launchVy: number, rampId: string | null = null) {
+    if (v.airborne || v.mode !== "car" || v.isAir || v.isSea) return;
+    v.airborne = true;
+    v.vy = launchVy;
+    v.airTime = 0;
+    v.airPeakY = v.pos.y;
+    v.airStartX = v.pos.x;
+    v.airStartZ = v.pos.z;
+    v.airDist = 0;
+    v.airRampId = rampId;
+    v.rampCooldown = 1.4;
+    v.drifting = false;
+    v.latSpeed *= 0.35;
+    this.g.sys.audio?.playSfx?.("jump");
+  }
+
   drive(dt: number, auto?: { throttle: number; steer: number } | null) {
     const v = this.current!, g = this.g, i = g.input, S = v.spec;
     if (this.hornCd > 0) this.hornCd -= dt;
+    if (v.rampCooldown > 0) v.rampCooldown -= dt;
     if (i.enabled && i.hit("KeyH") && v.mode === "car" && !v.isAir) this.playHorn();
     if (v.isAir) { this.driveHeli(dt, v); return; }
     if (v.isSea) { this.driveBoat(dt, v); return; }
@@ -391,6 +387,68 @@ export class Vehicles {
     let th = i.enabled ? i.axis("KeyS", "KeyW") : 0, st = i.enabled ? i.axis("KeyD", "KeyA") : 0;
     const handbrake = i.enabled && i.down("Space") && v.mode === "car";
     if (!th && !st && auto) { th = auto.throttle; st = auto.steer; }
+    if (v.airborne) {
+      v.drifting = false;
+      v.boosting = false;
+      v.vy -= 18.5 * dt;
+      v.steer += (st - v.steer) * Math.min(1, dt * 4.5);
+      v.yaw += v.steer * 0.45 * dt;
+      const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw);
+      const rx = fz, rz = -fx;
+      const nx = v.pos.x + (fx * v.speed + rx * v.latSpeed * 0.4) * dt;
+      const nz = v.pos.z + (fz * v.speed + rz * v.latSpeed * 0.4) * dt;
+      const ny = v.pos.y + v.vy * dt;
+      const p = { x: nx, z: nz };
+      const q = { x: nx, z: nz };
+      if (g.world.collide(q, S.width * 0.62) && !g.world.inPassage(nx, nz)) {
+        p.x = q.x; p.z = q.z; v.speed *= 0.65;
+      }
+      const step = Math.hypot(p.x - v.pos.x, p.z - v.pos.z);
+      v.odo += step;
+      v.wheelSpin += (step / (v.kind === "suv" ? 0.45 : 0.36)) * (v.speed >= 0 ? 1 : -1);
+      v.pos.set(p.x, ny, p.z);
+      v.airTime += dt;
+      v.airPeakY = Math.max(v.airPeakY, v.pos.y);
+      v.airDist = Math.hypot(v.pos.x - v.airStartX, v.pos.z - v.airStartZ);
+      const airPitch = Math.max(-0.42, Math.min(0.42, Math.atan2(v.vy, Math.max(12, Math.abs(v.speed)))));
+      v.pitch += (airPitch - v.pitch) * Math.min(1, dt * 7);
+      v.suspPitch *= Math.max(0, 1 - dt * 5);
+      v.suspRoll += (-v.steer * 0.08 - v.suspRoll) * Math.min(1, dt * 5);
+      const gy = g.groundAt(p.x, p.z, v.pos.y + 1.8);
+      const sea = env.uSea.value;
+      if (v.pos.y <= Math.max(gy, sea - 0.15) && v.vy <= 0) {
+        const dist = v.airDist;
+        const airT = v.airTime;
+        const rampId = v.airRampId;
+        v.airborne = false;
+        v.vy = 0;
+        v.airRampId = null;
+        if (gy < sea - 0.2) {
+          const safe = g.world.nearestRoad(v.airStartX, v.airStartZ, "car", 220);
+          if (safe) v.pos.set(safe.x, g.groundAt(safe.x, safe.z, safe.y + 1), safe.z);
+          else v.pos.set(v.airStartX, g.groundAt(v.airStartX, v.airStartZ, 200), v.airStartZ);
+          v.speed = 0; v.latSpeed = 0;
+          store.toast("飞跃落入海域！救援队已将车辆重置回岸上路面。", "warn", 3.5);
+        } else {
+          v.pos.y = gy;
+          v.suspPitch = 0.09;
+          if (dist >= 18) {
+            const handled = g.sys.gta?.onStuntLanding?.(rampId, dist, airT, v);
+            if (!handled) {
+              const tier = dist >= 65 ? "金牌飞跃" : dist >= 42 ? "银牌飞跃" : "铜牌飞跃";
+              const bonus = dist >= 65 ? 480 : dist >= 42 ? 260 : 120;
+              v.nitro = Math.min(1, v.nitro + 0.5);
+              g.addMoney(bonus, `🚀 ${tier} ${Math.round(dist)} m`);
+              g.sys.audio?.playSfx?.("stunt");
+            }
+          }
+        }
+        v.airDist = 0; v.airTime = 0;
+      }
+      this.sync(v);
+      g.player.pos.copy(v.pos); g.player.yaw = v.yaw;
+      return;
+    }
     const eb = v.kind === "ebike";
     const shiftHeld = i.enabled && (i.down("ShiftLeft") || i.down("ShiftRight"));
     const canNitro = v.mode === "car" && !v.isAir && !v.isSea;
@@ -468,8 +526,10 @@ export class Vehicles {
         v.yaw += dy * Math.min(1, dt * 4.5);
       }
     }
-    const gy = g.groundAt(p.x, p.z, v.pos.y);
-    if (gy < env.uSea.value - 0.35 || gy - v.pos.y > 2.0 || (!rail.hit && v.pos.y - gy > 2.4)) {
+    const rampHit = canNitro && v.rampCooldown <= 0 ? g.sys.gta?.sampleStuntRamp?.(p.x, p.z, v.pos.y, v.yaw, v.speed) : null;
+    const gyBase = g.groundAt(p.x, p.z, v.pos.y);
+    const gy = rampHit ? Math.max(gyBase, rampHit.y) : gyBase;
+    if (gy < env.uSea.value - 0.35 || (!rampHit && gy - v.pos.y > 2.0) || (!rampHit && !rail.hit && v.pos.y - gy > 2.4 && Math.abs(v.speed) <= 26)) {
       v.speed = -v.speed * 0.2;
       v.latSpeed = 0;
       if (gy < env.uSea.value) store.toast("前方是水域，无法驶入。", "warn", 2);
@@ -478,8 +538,17 @@ export class Vehicles {
       const step = Math.hypot(p.x - v.pos.x, p.z - v.pos.z); v.odo += step;
       if (eb && v.battery > 0) v.battery = Math.max(0, v.battery - step / ((S as any).batteryKm * 1000));
       v.wheelSpin += (step / (v.kind === "suv" ? 0.45 : 0.36)) * (v.speed >= 0 ? 1 : -1);
-      const py = v.pos.y; v.pos.set(p.x, gy, p.z);
-      v.pitch += (Math.atan2(gy - py, Math.max(step, 0.05)) * Math.sign(v.speed || 1) - v.pitch) * Math.min(1, dt * 5);
+      const py = v.pos.y;
+      if (!rampHit && !rail.hit && canNitro && py - gy > 2.4 && Math.abs(v.speed) > 26 && gy >= env.uSea.value + 0.3) {
+        v.pos.set(p.x, py, p.z);
+        this.launchStunt(v, Math.max(3.5, Math.min(9, Math.abs(v.speed) * 0.16)), null);
+      } else {
+        v.pos.set(p.x, gy, p.z);
+        v.pitch += (Math.atan2(gy - py, Math.max(step, 0.05)) * Math.sign(v.speed || 1) - v.pitch) * Math.min(1, dt * (rampHit ? 10 : 5));
+        if (rampHit?.launch) {
+          this.launchStunt(v, rampHit.launchVy, rampHit.rampId);
+        }
+      }
     }
     // 漂移连击赏金 + 险象超车奖励 + 动态粒子发射（轮胎白烟 / 氮气回火）
     if (canNitro) {
@@ -487,7 +556,9 @@ export class Vehicles {
         v.driftTime += dt;
         v.driftHold = 1.25;
         v.driftMult = Math.min(5, 1 + Math.floor(v.driftTime / 1.35));
-        v.driftScore += Math.abs(v.latSpeed) * Math.abs(v.speed) * dt * 1.15 * v.driftMult;
+        const deltaPts = Math.abs(v.latSpeed) * Math.abs(v.speed) * dt * 1.15 * v.driftMult;
+        v.driftScore += deltaPts;
+        g.sys.gta?.onDriftPoints?.(deltaPts, v.driftScore, v.driftMult);
       } else if (v.driftHold > 0) {
         v.driftHold -= dt;
         if (v.driftHold <= 0) {
@@ -514,32 +585,7 @@ export class Vehicles {
         if (v.drifting) this.vfx.emitDriftSmoke(v.pos.x, v.pos.y, v.pos.z, v.yaw, Math.abs(v.speed));
         if (v.boosting) this.vfx.emitNitro(v.pos.x, v.pos.y, v.pos.z, v.yaw, Math.abs(v.speed));
       }
-      // 厦门滨海与跨海大桥测速打卡点：高速冲线赢得赏金、刷新极速纪录并充能氮气
-      this.trapTimer -= dt;
-      if (this.trapTimer <= 0) {
-        this.trapTimer = 0.15;
-        const kmh = Math.round(Math.abs(v.speed) * 3.6);
-        for (let t = 0; t < this.speedTraps.length; t++) {
-          const trap = this.speedTraps[t];
-          if (trap.cd > 0) { trap.cd -= 0.15; continue; }
-          if (kmh < 70) continue;
-          const dx = v.pos.x - trap.x, dz = v.pos.z - trap.z;
-          if (dx * dx + dz * dz <= trap.r2) {
-            trap.cd = 25;
-            const isRecord = kmh > trap.bestKmh;
-            if (isRecord) trap.bestKmh = kmh;
-            if (kmh >= trap.targetKmh) {
-              const gold = kmh >= trap.targetKmh + 30;
-              const reward = (gold ? 180 : 95) + (isRecord ? 45 : 0);
-              v.nitro = Math.min(1, v.nitro + 0.35);
-              g.addMoney(reward, `${gold ? "🏆 金牌极速" : "⚡ 测速达标"} ${trap.name} ${kmh} km/h${isRecord ? " (新纪录!)" : ""}`);
-            } else {
-              store.toast(`📸 ${trap.name}：${kmh} km/h（达标需 ${trap.targetKmh} km/h，按 Shift 氮气冲刺！）`, "info", 3.5);
-            }
-            break;
-          }
-        }
-      }
+      g.sys.gta?.checkSpeedTraps?.(v, dt);
     }
     this.sync(v);
     g.player.pos.copy(v.pos); g.player.yaw = v.yaw;

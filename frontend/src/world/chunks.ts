@@ -32,30 +32,39 @@ export function treeGeometries() {
   const sheath = new THREE.CylinderGeometry(0.19, 0.16, 1.15, 5, 1, true);
   sheath.translate(0.62, trunkH + 0.48, 0);
   parts.push(paint(sheath, 0x3d7b32, () => 0.54));
+  // 树冠下方热带椰果簇（真实王椰细节）
+  for (let c = 0; c < 4; c++) {
+    const a = (c / 4) * Math.PI * 2 + 0.4;
+    const nut = new THREE.IcosahedronGeometry(0.16, 0);
+    nut.scale(0.95, 1.25, 0.95);
+    nut.translate(0.62 + Math.cos(a) * 0.24, trunkH + 0.35, Math.sin(a) * 0.24);
+    parts.push(paint(nut, c % 2 === 0 ? 0x5d7a2b : 0x7b5c30, () => 0.50));
+  }
   const layers: [number, number, number, number, number][] = [
-    [6, 4.50, 0.90, 0.56, 0.18], // 下层舒展垂弧大椰叶
-    [4, 3.35, 1.42, 0.22, 0.70], // 中上层舒展主叶
+    [5, 4.65, 0.78, 0.62, 0.12], // 下层垂弧大椰叶
+    [4, 3.85, 1.28, 0.34, 0.68], // 中层舒展主叶
+    [3, 2.75, 1.85, 0.10, 1.18], // 顶层新生嫩叶
   ];
   let frondIdx = 0;
   for (const [count, len, lift, droop, phase] of layers) {
     for (let i = 0; i < count; i++) {
-      const f = new THREE.PlaneGeometry(1.52, len, 2, 3); f.translate(0, len * 0.5, 0);
+      const f = new THREE.PlaneGeometry(1.48, len, 2, 4); f.translate(0, len * 0.5, 0);
       const fp = f.attributes.position;
       for (let k = 0; k < fp.count; k++) {
         const t = fp.getY(k) / len;
         const edge = Math.abs(fp.getX(k)) > 0.05;
         // 羽状锯齿包络：让海风椰叶边缘呈现自然分瓣层次
-        const serrate = edge ? (0.76 + 0.30 * Math.abs(Math.sin(t * Math.PI * 7.0))) : 1.0;
-        const widthEnv = Math.sin(Math.pow(t, 0.70) * Math.PI) * serrate;
-        const vFold = edge ? -0.22 * widthEnv : 0.05;
-        const yArc = lift * t - droop * t * t * 2.45 + vFold;
-        const zReach = t * len * 0.92;
+        const serrate = edge ? (0.72 + 0.34 * Math.abs(Math.sin(t * Math.PI * 8.0))) : 1.0;
+        const widthEnv = Math.sin(Math.pow(t, 0.66) * Math.PI) * serrate;
+        const vFold = edge ? -0.26 * widthEnv : 0.06;
+        const yArc = lift * Math.sin(t * Math.PI * 0.58) - droop * Math.pow(t, 2.15) * 2.65 + vFold;
+        const zReach = t * len * (0.94 - 0.08 * t);
         fp.setXYZ(k, fp.getX(k) * widthEnv, yArc, zReach);
       }
       f.rotateY((i / count) * Math.PI * 2 + phase);
       f.translate(0.62, trunkH + 0.92, 0);
       f.computeVertexNormals();
-      const col = frondIdx++ % 3 === 0 ? 0x377227 : frondIdx % 2 ? 0x498930 : 0x569a38;
+      const col = frondIdx++ % 3 === 0 ? 0x356d26 : frondIdx % 2 ? 0x48882e : 0x589d38;
       parts.push(paint(f, col, (_y, x, z) => 0.55 + Math.hypot(x - 0.62, z) * 0.16));
     }
   }
@@ -90,18 +99,19 @@ export function treeGeometries() {
     [0.35, 5.85, 0.15, 1.85, 0.52, 0x56963a],
   ];
   for (const [lx, ly, lz, lr, sy, col] of banyanLobes) {
-    const s = new THREE.SphereGeometry(lr, 5, 3);
+    const s = new THREE.IcosahedronGeometry(lr, 1);
     const sp = s.attributes.position;
     for (let i = 0; i < sp.count; i++) {
       const vx = sp.getX(i), vy = sp.getY(i), vz = sp.getZ(i);
-      const bump = 1 + 0.16 * Math.sin(vx * 2.4 + vz * 1.9) * Math.cos(vy * 2.5);
-      sp.setXYZ(i, vx * bump, vy * sy * bump, vz * bump);
+      const bump = 1 + 0.18 * Math.sin(vx * 2.3 + vz * 1.7 + lx) * Math.cos(vy * 2.4 + lz);
+      const flatBot = vy < 0 ? 0.72 : 1.0;
+      sp.setXYZ(i, vx * bump, vy * sy * bump * flatBot, vz * bump);
     }
     s.translate(lx, ly, lz); s.computeVertexNormals();
     b.push(paint(s, col, (yy) => 0.34 + Math.max(0, yy - 3.0) * 0.10));
   }
   const broad = mergeGeometries(b)!;
-  // 厦门市树·凤凰木（斜展分叉树干 + 宽阔平展伞状羽叶 + 顶部火红凤凰花簇）
+  // 厦门市树·凤凰木（斜展分叉主枝 + 多簇错落有机羽叶冠 + 繁密层次凤凰花序团，彻底告别扁圆盘感）
   const ph: THREE.BufferGeometry[] = [];
   const pt = new THREE.CylinderGeometry(0.15, 0.26, 3.4, 5, 2, true); pt.translate(0, 1.7, 0);
   const ptp = pt.attributes.position;
@@ -111,32 +121,47 @@ export function treeGeometries() {
   }
   pt.computeVertexNormals();
   ph.push(paint(pt, 0x6a5c4e, (y) => (y / 3.4) * 0.16));
-  for (let k = 0; k < 3; k++) {
-    const a = (k / 3) * Math.PI * 2 + 0.5;
-    const limb = new THREE.CylinderGeometry(0.07, 0.13, 2.6, 4, 1, true);
+  for (let k = 0; k < 4; k++) {
+    const a = (k / 4) * Math.PI * 2 + 0.45;
+    const limb = new THREE.CylinderGeometry(0.065, 0.125, 2.65, 4, 1, true);
     limb.translate(0, 1.25, 0); limb.rotateZ(0.76); limb.rotateY(a); limb.translate(0.32, 2.95, 0);
     ph.push(paint(limb, 0x6a5c4e, () => 0.20));
   }
-  const phoenixGreen: [number, number, number, number, number][] = [
-    [0.35, 4.85, 0.0, 2.95, 0x468834],
-    [2.10, 4.45, 0.90, 2.25, 0x3e7d2e],
-    [-1.50, 4.55, 1.05, 2.20, 0x4a8f36],
-    [0.05, 4.45, -1.90, 2.25, 0x3c782c],
+  const sculptCluster = (lx: number, ly: number, lz: number, rx: number, ry: number, rz: number, col: number, seed: number, swayBase: number) => {
+    const s = new THREE.IcosahedronGeometry(1.0, 1);
+    const sp = s.attributes.position;
+    for (let i = 0; i < sp.count; i++) {
+      const vx = sp.getX(i), vy = sp.getY(i), vz = sp.getZ(i);
+      const n1 = Math.sin(vx * 3.1 + seed) * Math.cos(vz * 2.7 - seed * 0.6);
+      const n2 = Math.sin(vy * 3.8 + vx * 2.1 + seed * 1.3);
+      const ruffle = 1.0 + 0.22 * n1 + 0.10 * n2;
+      const bot = vy < 0 ? 0.68 : 1.0;
+      sp.setXYZ(i, vx * rx * ruffle, vy * ry * ruffle * bot, vz * rz * ruffle);
+    }
+    s.translate(lx, ly, lz);
+    s.computeVertexNormals();
+    ph.push(paint(s, col, (yy) => swayBase + Math.max(0, yy - 3.4) * 0.12));
+  };
+  const phoenixGreen: [number, number, number, number, number, number, number][] = [
+    [ 0.25, 4.85,  0.05, 2.15, 0.92, 2.05, 0x428232],
+    [ 2.05, 4.55,  0.95, 1.85, 0.82, 1.70, 0x3a772b],
+    [-1.65, 4.65,  1.10, 1.78, 0.80, 1.72, 0x488c35],
+    [ 0.15, 4.50, -1.95, 1.88, 0.80, 1.76, 0x377229],
+    [ 1.65, 4.70, -1.35, 1.55, 0.72, 1.50, 0x418030],
+    [-1.75, 4.45, -1.15, 1.62, 0.74, 1.55, 0x366f28],
+    [ 0.60, 5.30,  1.45, 1.48, 0.68, 1.42, 0x4e943a],
   ];
-  for (const [lx, ly, lz, lr, col] of phoenixGreen) {
-    const s = new THREE.SphereGeometry(lr, 5, 3); s.scale(1.18, 0.34, 1.18); s.translate(lx, ly, lz);
-    ph.push(paint(s, col, (yy) => 0.38 + Math.max(0, yy - 3.6) * 0.12));
-  }
-  const phoenixBlooms: [number, number, number, number, number][] = [
-    [0.45, 5.45, 0.15, 2.05, 0xe83b24],
-    [2.15, 4.95, 0.90, 1.65, 0xf25822],
-    [-1.40, 5.05, 1.10, 1.60, 0xdf3220],
-    [0.15, 4.95, -1.85, 1.70, 0xf04c24],
+  phoenixGreen.forEach(([lx, ly, lz, rx, ry, rz, col], idx) => sculptCluster(lx, ly, lz, rx, ry, rz, col, idx * 1.9 + 0.7, 0.36));
+  const phoenixBlooms: [number, number, number, number, number, number, number][] = [
+    [ 0.45, 5.58,  0.10, 1.42, 0.64, 1.38, 0xe83c24],
+    [ 2.25, 5.15,  0.98, 1.24, 0.58, 1.18, 0xf45d26],
+    [-1.48, 5.28,  1.22, 1.18, 0.56, 1.14, 0xdf311e],
+    [ 0.10, 5.12, -2.02, 1.26, 0.58, 1.20, 0xf04c24],
+    [ 1.68, 5.32, -1.25, 1.05, 0.52, 1.02, 0xff6b2e],
+    [-1.62, 5.08, -1.05, 1.08, 0.52, 1.04, 0xe53a22],
+    [ 0.85, 5.75,  1.32, 0.96, 0.48, 0.94, 0xf65624],
   ];
-  for (const [lx, ly, lz, lr, col] of phoenixBlooms) {
-    const s = new THREE.SphereGeometry(lr, 5, 3); s.scale(1.22, 0.36, 1.22); s.translate(lx, ly, lz);
-    ph.push(paint(s, col, (yy) => 0.44 + Math.max(0, yy - 3.8) * 0.14));
-  }
+  phoenixBlooms.forEach(([lx, ly, lz, rx, ry, rz, col], idx) => sculptCluster(lx, ly, lz, rx, ry, rz, col, idx * 2.7 + 4.1, 0.44));
   const phoenix = mergeGeometries(ph)!;
   // 山林（相思树/马尾松双层柔化绿冠），轻面数
   const fgs: THREE.BufferGeometry[] = [];

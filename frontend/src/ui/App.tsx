@@ -41,8 +41,10 @@ function Hud({ game: g }: { game: Game }) {
       {ui.task ? <div className={"box task click" + (taskFold ? " folded" : "")} onClick={() => setTaskFold((f) => !f)}><h3>{ui.task.title}{ui.task.timer && <em>{ui.task.timer}</em>}</h3>{!taskFold && ui.task.lines.map((l, i) => <p key={i} className={l.startsWith("▶") ? "cur" : l.startsWith("✔") ? "ok" : ""}>{l}</p>)}</div> : <div className="box task idle"><h3>自由探索</h3><p>Tab 选择职业 · M 地图 / 瞬移 · F2 天气</p><p>F4 自由飞行 · F6 GTA 沙盒 / 4S 豪车展厅</p></div>}</div>
     <div className="toasts">{ui.toasts.map((t) => <div key={t.id} className={"toast " + t.kind} style={{ opacity: Math.min(1, (t.until - now) / 600) }}>{t.text}</div>)}</div>
     <div className="bl box"><b>{h.vehicle}</b><div className="speed">{h.speed}<small>km/h</small></div>
-      {h.drift && <span className="drift-badge">DRIFT 漂移</span>}
+      {h.airborne && <span className="air-badge">🚀 腾空 {h.airDist} m</span>}
+      {(h.drift || h.driftScore > 40) && <span className="drift-badge">DRIFT ×{h.driftMult}{h.driftScore > 40 ? ` · ${h.driftScore}` : ""}</span>}
       {h.altitude !== null && <span className="alt-badge">ALT {h.altitude} m</span>}
+      {h.nitro !== null && <div className={"batt nitro" + (h.boosting ? " hot" : "")}><i style={{ width: `${Math.max(0, Math.min(100, h.nitro))}%` }} /><span>NOS {h.nitro}%</span></div>}
       {h.battery !== null && <div className="batt"><i style={{ width: `${Math.max(0, Math.min(100, h.battery))}%`, background: h.battery < 20 ? "#ff5f5f" : "#6fe08a" }} /><span>电量 {Math.round(h.battery)}%</span></div>}
       {h.rental && <span className="rent">{h.rental}</span>}
       <span>{h.view}{h.autopilot ? " · 辅助驾驶 ON" : ""}</span>

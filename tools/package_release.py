@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DIST_DIR = ROOT / "frontend" / "dist"
 RELEASE_ROOT = ROOT / "release"
-PKG_NAME = "Xialifornia-Playtest-v0.1"
+PKG_NAME = "Xialifornia-Playtest-v0.2"
 PKG_DIR = RELEASE_ROOT / PKG_NAME
 ZIP_PATH = RELEASE_ROOT / f"{PKG_NAME}.zip"
 
@@ -242,7 +242,7 @@ exec "$PY_BIN" -m http.server "$PORT" --bind 127.0.0.1 --directory "$WWW_DIR"
 """
 
 README_TXT = """======================================================
-  XIALIFORNIA / 厦利福尼亚  试玩测试版 (v0.1)
+  XIALIFORNIA / 厦利福尼亚  试玩测试版 (v0.2)
   基于真实厦门地理数据的 3D 开放世界城市生活 & GTA 沙盒原型
 ======================================================
 

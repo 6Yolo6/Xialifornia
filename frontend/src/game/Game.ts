@@ -95,7 +95,7 @@ export class Game {
     gtao.enabled = useAo;
     comp.addPass(gtao);
     // 半分辨率 Bloom：泛光更柔和且 GPU 像素填充耗时直降 75%
-    const bloom = new UnrealBloomPass(new THREE.Vector2(Math.max(1, w >> 1), Math.max(1, h >> 1)), 0.22, 0.40, 0.96);
+    const bloom = new UnrealBloomPass(new THREE.Vector2(Math.max(1, w >> 1), Math.max(1, h >> 1)), 0.18, 0.34, 1.12);
     comp.addPass(bloom);
     const grading = new GradingPass();
     comp.addPass(grading);
@@ -381,8 +381,8 @@ export class Game {
     updateNightMaterials(this.weather.night);
     if (this.usePost && this.composer && this.bloomPass) {
       const duskBoost = Math.max(this.weather.night, this.weather.cur.fire * 0.75);
-      this.bloomPass.strength = 0.15 + duskBoost * 0.20;
-      this.bloomPass.threshold = 0.98 - duskBoost * 0.08;
+      this.bloomPass.strength = 0.11 + duskBoost * 0.18;
+      this.bloomPass.threshold = 1.16 - duskBoost * 0.14;
       this.gtaoPass?.syncCamera(this.camera);
       if (this.gradingPass) {
         const gu = this.gradingPass.material.uniforms;
@@ -413,14 +413,14 @@ export class Game {
     store.set({
       hud: { date: w.date, time: fmtTime(w.hour), weather: w.preset.name, scene: w.describe(), temp: w.temperature, humidity: w.humidity, wind: Math.round(w.cur.wind * 10) / 10, tide: Math.round(w.tide * 100) / 100, sunrise: fmtTime(t.sunrise), sunset: fmtTime(t.sunset), season: SEASONS[w.season].name,
         money: this.money, district: DISTRICT_NAMES[d] ?? "", road: hit ? this.world.wayLabel(hit.way) : "", vehicle: this.sys.fly?.label() ?? this.sys.director?.vehicleLabel?.() ?? (this.vehicles.parachuteActive ? "高空跳伞" : v ? v.spec.name : this.player.swimming ? "游泳" : "步行"), speed: Math.round((this.sys.fly?.active ? this.sys.fly.speed : v ? Math.abs(v.speed) : this.player.moving) * 3.6), battery: v && v.kind === "ebike" ? Math.round(v.battery * 100) : null, rental: this.sys.sharing?.status() ?? null, music: this.sys.music?.title() ?? null, mode: this.travelMode(), fps: this.perf.fps, lonlat: `${ll[1].toFixed(4)}°N ${ll[0].toFixed(4)}°E`, view: this.player.firstPerson ? "第一人称" : "第三人称", autopilot: this.autopilot,
-        gtaMode: !!this.sys.gta?.gtaMode, wanted: this.sys.gta?.wanted ?? 0, wantedBlink: (this.sys.gta?.wanted ?? 0) > 0 && Math.floor(performance.now() / 320) % 2 === 0, evading: !!this.sys.gta?.evading, evadeSec: Math.max(0, Math.ceil(this.sys.gta?.evadeT ?? 0)), nearestPolice: this.sys.gta?.nearestPoliceDist ?? 999, drift: !!v?.drifting, driftScore: v ? Math.round(v.driftScore) : 0, driftMult: v ? v.driftMult : 1, nitro: v && (v.mode === "car" || v.isSea) && !v.isAir ? Math.round(v.nitro * 100) : null, boosting: !!v?.boosting, parachute: this.vehicles.parachuteActive, altitude: (v?.isAir || this.vehicles.parachuteActive || this.sys.fly?.active) ? Math.max(0, Math.round(p.y)) : null },
+        gtaMode: !!this.sys.gta?.gtaMode, wanted: this.sys.gta?.wanted ?? 0, wantedBlink: (this.sys.gta?.wanted ?? 0) > 0 && Math.floor(performance.now() / 320) % 2 === 0, evading: !!this.sys.gta?.evading, evadeSec: Math.max(0, Math.ceil(this.sys.gta?.evadeT ?? 0)), nearestPolice: this.sys.gta?.nearestPoliceDist ?? 999, drift: !!v?.drifting, driftScore: v ? Math.round(v.driftScore) : 0, driftMult: v ? v.driftMult : 1, nitro: v && (v.mode === "car" || v.isSea) && !v.isAir ? Math.round(v.nitro * 100) : null, boosting: !!v?.boosting, airborne: !!v?.airborne, airDist: v ? Math.round(v.airDist) : 0, parachute: this.vehicles.parachuteActive, altitude: (v?.isAir || this.vehicles.parachuteActive || this.sys.fly?.active) ? Math.max(0, Math.round(p.y)) : null },
       nav: this.nav.info,
     });
   }
 
   // ---------- 调试/自动化接口
   teleport(x: number, z: number) { if (this.vehicles.current) { this.vehicles.current.speed = 0; this.vehicles.current.pos.set(x, this.groundAt(x, z, 1e4), z); this.vehicles.sync(this.vehicles.current); } this.player.teleport(x, z); }
-  snapshot() { const p = this.player.pos; const mem = this.renderer.info.memory; return { x: p.x, y: p.y, z: p.z, district: this.world.districtAt(p.x, p.z), hour: this.weather.hour, date: this.weather.date, preset: this.weather.presetId, money: this.money, mode: this.travelMode(), vehicle: this.vehicles.current?.kind ?? null, speed: this.vehicles.current?.speed ?? this.player.moving, nav: this.nav.info, stats: { ...this.stats }, gta: { mode: !!this.sys.gta?.gtaMode, wanted: this.sys.gta?.wanted ?? 0, interiors: this.sys.gta?.interiors?.length ?? 0, mission: this.sys.gta?.mission?.id ?? null }, perf: { ...this.perf, chunks: { ...this.chunks.stats }, memory: { geometries: mem.geometries, textures: mem.textures }, assets: assetStats() }, sunAz: this.weather.sunAz, sunEl: this.weather.sunEl, locked: this.player.locked }; }
+  snapshot() { const p = this.player.pos; const mem = this.renderer.info.memory; return { x: p.x, y: p.y, z: p.z, district: this.world.districtAt(p.x, p.z), hour: this.weather.hour, date: this.weather.date, preset: this.weather.presetId, money: this.money, mode: this.travelMode(), vehicle: this.vehicles.current?.kind ?? null, speed: this.vehicles.current?.speed ?? this.player.moving, nav: this.nav.info, stats: { ...this.stats }, gta: { mode: !!this.sys.gta?.gtaMode, wanted: this.sys.gta?.wanted ?? 0, interiors: this.sys.gta?.interiors?.length ?? 0, mission: this.sys.gta?.mission?.id ?? null, stuntsDone: this.sys.gta?.stuntsDone ?? 0, stuntsTotal: this.sys.gta?.stuntRamps?.length ?? 0, trapsDone: this.sys.gta?.trapsDone ?? 0, trapsTotal: this.sys.gta?.speedTraps?.length ?? 0 }, perf: { ...this.perf, chunks: { ...this.chunks.stats }, memory: { geometries: mem.geometries, textures: mem.textures }, assets: assetStats() }, sunAz: this.weather.sunAz, sunEl: this.weather.sunEl, locked: this.player.locked }; }
   presets() { return PRESETS; }
   // 出租车（模拟计价）：传送到目的地附近道路并推进时间
   taxiQuote(x: number, z: number) { const p = this.player.pos, km = (Math.hypot(x - p.x, z - p.z) * 1.35) / 1000; return { km, fare: Math.round(12 + 2.6 * km), min: Math.round(3 + (km / 42) * 60) }; }

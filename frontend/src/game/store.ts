@@ -11,7 +11,7 @@ export interface UIState {
   panel: null | "map" | "phone" | "jobs" | "weather" | "pause" | "metro" | "airport" | "settings" | "ferry" | "music" | "gta";
   hud: { date: string; time: string; weather: string; scene: string; temp: number; humidity: number; wind: number; tide: number; sunrise: string; sunset: string; season: string;
     money: number; district: string; road: string; vehicle: string; speed: number; battery: number | null; mode: string; fps: number; lonlat: string; view: string; autopilot: boolean; rental: string | null; music: string | null;
-    gtaMode: boolean; wanted: number; wantedBlink: boolean; evading: boolean; evadeSec: number; nearestPolice: number; drift: boolean; driftScore: number; driftMult: number; nitro: number | null; boosting: boolean; parachute: boolean; altitude: number | null };
+    gtaMode: boolean; wanted: number; wantedBlink: boolean; evading: boolean; evadeSec: number; nearestPolice: number; drift: boolean; driftScore: number; driftMult: number; nitro: number | null; boosting: boolean; airborne: boolean; airDist: number; parachute: boolean; altitude: number | null };
   nav: NavInfo | null; prompt: string | null; actions: ActionPrompt[]; task: { title: string; lines: string[]; timer?: string } | null;
   toasts: Toast[]; phoneTab: string; version: number; hasSave: boolean; quality: string;
   subtitle: string | null; fade: number; touchMode: TouchMode;
@@ -29,7 +29,7 @@ type L = () => void;
 class Store {
   state: UIState = {
     screen: "loading", loading: { msg: "启动中", f: 0 }, error: "", panel: null,
-    hud: { date: "", time: "", weather: "", scene: "", temp: 0, humidity: 0, wind: 0, tide: 0, sunrise: "", sunset: "", season: "", money: 0, district: "", road: "", vehicle: "步行", speed: 0, battery: null, mode: "foot", fps: 0, lonlat: "", view: "第三人称", autopilot: false, rental: null, music: null, gtaMode: false, wanted: 0, wantedBlink: false, evading: false, evadeSec: 0, nearestPolice: 999, drift: false, driftScore: 0, driftMult: 1, nitro: null, boosting: false, parachute: false, altitude: null },
+    hud: { date: "", time: "", weather: "", scene: "", temp: 0, humidity: 0, wind: 0, tide: 0, sunrise: "", sunset: "", season: "", money: 0, district: "", road: "", vehicle: "步行", speed: 0, battery: null, mode: "foot", fps: 0, lonlat: "", view: "第三人称", autopilot: false, rental: null, music: null, gtaMode: false, wanted: 0, wantedBlink: false, evading: false, evadeSec: 0, nearestPolice: 999, drift: false, driftScore: 0, driftMult: 1, nitro: null, boosting: false, airborne: false, airDist: 0, parachute: false, altitude: null },
     nav: null, prompt: null, actions: [], task: null, toasts: [], phoneTab: "orders", version: 0, hasSave: false, quality: "medium", subtitle: null, fade: 0, touchMode: initTouchMode(),
   };
   private ls = new Set<L>(); private tid = 0;

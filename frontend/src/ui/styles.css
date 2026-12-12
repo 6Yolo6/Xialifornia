@@ -135,7 +135,10 @@ body.shot-clean #root { visibility: hidden; }
 .wanted-bar b { font-size: 20px; letter-spacing: 3px; color: #ffcf56; text-shadow: 0 0 10px rgba(255, 180, 40, 0.7); }
 .wanted-bar span { font-size: 11px; color: #ffd6d6; }
 .drift-badge { display: inline-block; align-self: flex-start; padding: 2px 7px; border-radius: 5px; font-size: 11px; font-weight: 700; letter-spacing: 1px; background: rgba(255, 118, 36, 0.85); color: #fff; }
+.air-badge { display: inline-block; align-self: flex-start; padding: 2px 7px; border-radius: 5px; font-size: 11px; font-weight: 700; letter-spacing: 0.6px; background: linear-gradient(90deg, #ff7b1c, #ffca28); color: #161a22; }
 .alt-badge { display: inline-block; align-self: flex-start; padding: 1px 6px; border-radius: 5px; font-size: 11px; font-weight: 600; background: rgba(54, 152, 255, 0.35); color: #b6e0ff; }
+.batt.nitro i { background: linear-gradient(90deg, #1db4ff, #5ef2ff); }
+.batt.nitro.hot i { background: linear-gradient(90deg, #ff6a1a, #ffd642); }
 .gta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; max-height: 76vh; overflow-y: auto; padding-right: 4px; }
 .gta-col { display: flex; flex-direction: column; gap: 10px; }
 .gta-col h4 { color: #ffd592; font-size: 13.5px; margin-top: 2px; }
@@ -150,6 +153,11 @@ body.shot-clean #root { visibility: hidden; }
 .gta-card { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; padding: 9px 12px; border-radius: 9px; }
 .gta-card b { font-size: 14px; color: #fff; }
 .gta-card small { font-size: 12px; color: var(--dim); }
+.gta-mini-list { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }
+.gta-mini-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 8px; border-radius: 7px; background: rgba(255, 255, 255, 0.05); font-size: 12px; color: #dbe6f2; }
+.gta-mini-row.done { background: rgba(46, 204, 113, 0.14); color: #9cf5c2; }
+.gta-mini-row > div { display: flex; gap: 4px; flex-shrink: 0; }
+.gta-mini-row button { padding: 3px 7px; font-size: 11px; border-radius: 5px; }
 .swatches { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .swatch { display: flex; align-items: center; gap: 7px; padding: 6px 8px; border-radius: 8px; font-size: 12px; }
 .swatch i { width: 15px; height: 15px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.45); flex: none; }

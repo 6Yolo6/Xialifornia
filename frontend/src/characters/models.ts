@@ -89,8 +89,8 @@ function carPaint(color: number, roughness = 0.16, metalness = 0.76): THREE.Mesh
     roughness,
     metalness,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.06,
-    envMapIntensity: 1.45,
+    clearcoatRoughness: 0.12,
+    envMapIntensity: 1.12,
   });
   m.name = "body_paint";
   return m;
@@ -351,8 +351,16 @@ export function makeVehicle(kind: VehicleKind, color?: number): THREE.Group {
     for (const sx of [-0.34, 0.34]) {
       const seat = box(0.42, 0.48, 0.42, interiorMat, sx, 0.86, -0.25);
       seat.rotation.x = -0.24; g.add(seat);
+      g.add(box(0.24, 0.20, 0.12, interiorMat, sx, 1.14, -0.44)); // 桶椅头枕
     }
     g.add(box(1.18, 0.22, 0.38, interiorMat, 0, 0.84, 0.42));
+    const steerW = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.024, 8, 16), carbon);
+    steerW.position.set(-0.34, 0.94, 0.26); steerW.rotation.x = -0.42; g.add(steerW);
+    // 前机盖空气动力导流散热口（双对称碳纤 NACA 风道）
+    for (const sx of [-0.38, 0.38]) {
+      const vent = box(0.26, 0.03, 0.48, carbon, sx, 0.79, 1.38);
+      vent.rotation.x = 0.14; g.add(vent);
+    }
     // 发动机舱百叶格栅（中置超跑特色）
     for (let i = 0; i < 4; i++) {
       const louver = box(0.92 - i * 0.06, 0.03, 0.14, carbon, 0, 0.98 - i * 0.025, -0.96 - i * 0.22);
@@ -361,10 +369,16 @@ export function makeVehicle(kind: VehicleKind, color?: number): THREE.Group {
     // 空气动力学套件：碳纤前铲、侧裙风刀、双支柱鹅颈GT尾翼、后扩散器导流鳍
     g.add(box(2.04, 0.06, 0.42, carbon, 0, 0.23, 2.16));
     for (const sx of [-0.98, 0.98]) {
+      const canard = box(0.06, 0.14, 0.36, carbon, sx * 1.02, 0.32, 2.04);
+      canard.rotation.x = -0.18; g.add(canard); // 前唇碳纤风刀
+    }
+    for (const sx of [-0.98, 0.98]) {
       g.add(box(0.08, 0.08, 2.35, carbon, sx, 0.26, 0));
       g.add(box(0.14, 0.28, 0.62, carbon, sx * 0.96, 0.62, -0.58)); // 侧进气风道
-      // 空气动力外后视镜
-      g.add(box(0.20, 0.10, 0.18, bodyMat, sx * 0.96, 0.96, 0.56));
+      g.add(box(0.04, 0.26, 0.56, bodyMat, sx * 1.03, 0.62, -0.56)); // 侧风道导流翼片
+      // 空气动力外后视镜 + 细支臂
+      g.add(box(0.14, 0.04, 0.06, carbon, sx * 0.86, 0.92, 0.56));
+      g.add(box(0.20, 0.10, 0.18, bodyMat, sx * 0.98, 0.97, 0.56));
     }
     // 主动式鹅颈碳纤维 GT 尾翼（支持高速/急刹/氮气动态仰角偏转）+ 双支柱
     const activeWing = new THREE.Group();
@@ -399,7 +413,9 @@ export function makeVehicle(kind: VehicleKind, color?: number): THREE.Group {
     g.add(box(1.42, 0.22, 0.12, carbon, 0, 0.39, 2.24));
     const headMat = new THREE.MeshBasicMaterial({ color: 0xfff8e6 });
     for (const sx of [-1, 1]) {
-      const hl = box(0.46, 0.07, 0.14, headMat, sx * 0.66, 0.64, 2.18);
+      const housing = box(0.50, 0.14, 0.16, carbon, sx * 0.66, 0.62, 2.15);
+      housing.rotation.y = sx * -0.22; housing.rotation.z = sx * 0.12; g.add(housing);
+      const hl = box(0.46, 0.055, 0.15, headMat, sx * 0.66, 0.65, 2.18);
       hl.rotation.y = sx * -0.22; hl.rotation.z = sx * 0.14; g.add(hl);
     }
     const tailMat = new THREE.MeshBasicMaterial({ color: 0xff2228 });
@@ -640,12 +656,74 @@ export function makeVehicle(kind: VehicleKind, color?: number): THREE.Group {
     bakeStaticGroup(tailRotor);
     bakeStaticGroup(g, new Set(["main_rotor", "tail_rotor", "main_rotor_disc"]));
   } else if (kind === "car" || kind === "van") {
-    const van = kind === "van", body = color ?? (van ? 0xf2c230 : 0xd9412f), L = van ? 4.7 : 4.4, H = van ? 1.25 : 0.55;
-    g.add(box(1.8, H, L, M(body), 0, 0.42 + H / 2, 0));
-    if (van) { g.add(box(1.7, 0.55, 1.2, M(0x1c2a36), 0, 1.5, L / 2 - 0.75)); g.add(box(1.82, 0.5, 2.2, M(0x1f4e79), 0, 1.15, -0.6)); const lb = label("XL 快递", 2.1, 0.45, { bg: "#1f4e79" }); lb.position.set(0.92, 1.15, -0.6); lb.rotation.y = Math.PI / 2; g.add(lb); const lb2 = lb.clone(); lb2.position.x = -0.92; lb2.rotation.y = -Math.PI / 2; g.add(lb2); }
-    else { g.add(box(1.62, 0.5, 2.3, M(0x18232e), 0, 1.2, -0.2)); g.add(box(1.5, 0.06, 2.0, M(body), 0, 1.47, -0.2)); }
-    for (const sx of [-0.86, 0.86]) for (const sz of [L / 2 - 0.85, -L / 2 + 0.85]) g.add(wheel(0.33, 0.24, sx, 0.33, sz));
-    for (const sx of [-0.6, 0.6]) { g.add(box(0.36, 0.14, 0.06, M(0xfff4d0, 0xfff0c0), sx, 0.72, L / 2)); const bl = box(0.36, 0.12, 0.06, M(0x8a1010, 0xc01818), sx, 0.74, -L / 2); bl.name = "brake_lights"; g.add(bl); }
+    const van = kind === "van";
+    const paint = color ?? (van ? 0xf2c230 : 0xd9412f);
+    const bodyMat = carPaint(paint, van ? 0.26 : 0.18, van ? 0.45 : 0.68);
+    const trim = carbonMat();
+    const chrome = chromeMat();
+    const glass = tintedGlass(0.75, 0x0e1d2b);
+    if (van) {
+      const hullGeo = sculptProfile([
+        [-2.38, 0.36], [2.36, 0.36], [2.42, 0.84], [2.24, 1.22],
+        [1.72, 1.98], [-2.32, 1.98], [-2.42, 1.56],
+      ], 1.88, 0.08, 2, (z, y) => (z > 1.75 ? 0.94 : 1.0) * (y > 1.7 ? 0.94 : 1.0));
+      const hull = new THREE.Mesh(hullGeo, bodyMat); hull.name = "body_paint"; hull.castShadow = true; hull.receiveShadow = true; g.add(hull);
+      const cabWin = sculptProfile([
+        [0.55, 1.22], [2.18, 1.20], [1.74, 1.88], [0.55, 1.88],
+      ], 1.90, 0.02, 1);
+      g.add(new THREE.Mesh(cabWin, glass));
+      g.add(box(1.94, 0.22, 0.34, trim, 0, 0.44, 2.34));
+      g.add(box(1.94, 0.22, 0.28, trim, 0, 0.44, -2.32));
+      g.add(box(1.92, 0.50, 2.55, new THREE.MeshStandardMaterial({ color: 0x1f4e79, roughness: 0.35, metalness: 0.35 }), 0, 1.18, -0.78));
+      const lb = label("XL 快递 · EXPRESS", 2.35, 0.46, { bg: "#1f4e79" });
+      lb.position.set(0.97, 1.18, -0.78); lb.rotation.y = Math.PI / 2; g.add(lb);
+      const lb2 = lb.clone(); lb2.position.x = -0.97; lb2.rotation.y = -Math.PI / 2; g.add(lb2);
+      for (const sx of [-0.96, 0.96]) g.add(box(0.16, 0.16, 0.12, trim, sx, 1.32, 1.65));
+      for (const sx of [-0.66, 0.66]) g.add(box(0.38, 0.16, 0.08, new THREE.MeshBasicMaterial({ color: 0xfff6dc }), sx, 0.88, 2.38));
+      const tail = box(1.74, 0.16, 0.08, new THREE.MeshBasicMaterial({ color: 0xff2226 }), 0, 0.88, -2.40);
+      tail.name = "brake_lights"; g.add(tail);
+      for (const w of [
+        makeWheelAssembly(0.36, 0.25, -0.88, 0.36, 1.52, { spokes: 5, rimColor: 0x9aa4ae, name: "wheel_fl", steerName: "steer_fl" }),
+        makeWheelAssembly(0.36, 0.25,  0.88, 0.36, 1.52, { spokes: 5, rimColor: 0x9aa4ae, name: "wheel_fr", steerName: "steer_fr" }),
+        makeWheelAssembly(0.36, 0.25, -0.88, 0.36, -1.48, { spokes: 5, rimColor: 0x9aa4ae, name: "wheel_rl" }),
+        makeWheelAssembly(0.36, 0.25,  0.88, 0.36, -1.48, { spokes: 5, rimColor: 0x9aa4ae, name: "wheel_rr" }),
+      ]) {
+        const spin = w.getObjectByName("wheel_fl") || w.getObjectByName("wheel_fr") || w.getObjectByName("wheel_rl") || w.getObjectByName("wheel_rr");
+        if (spin && spin instanceof THREE.Group) bakeStaticGroup(spin);
+        g.add(w);
+      }
+    } else {
+      const hullGeo = sculptProfile([
+        [-2.20, 0.32], [2.20, 0.30], [2.26, 0.56], [2.06, 0.82],
+        [1.04, 0.94], [0.54, 1.44], [-0.92, 1.44], [-1.54, 0.98], [-2.22, 0.86],
+      ], 1.84, 0.08, 2, (z, y) => {
+        const nose = z > 1.3 ? 1 - ((z - 1.3) / 1.1) * 0.10 : 1;
+        const top = y > 0.95 ? 1 - ((y - 0.95) / 0.55) * 0.14 : 1;
+        return nose * top;
+      });
+      const hull = new THREE.Mesh(hullGeo, bodyMat); hull.name = "body_paint"; hull.castShadow = true; hull.receiveShadow = true; g.add(hull);
+      const winGeo = sculptProfile([
+        [-1.38, 0.96], [0.98, 0.92], [0.52, 1.38], [-0.88, 1.38],
+      ], 1.66, 0.03, 1, (_z, y) => 1 - Math.max(0, (y - 0.92) / 0.5) * 0.16);
+      g.add(new THREE.Mesh(winGeo, glass));
+      g.add(box(1.24, 0.22, 0.10, trim, 0, 0.52, 2.22));
+      g.add(box(1.30, 0.04, 0.12, chrome, 0, 0.64, 2.23));
+      for (const sx of [-0.92, 0.92]) g.add(box(0.18, 0.10, 0.14, bodyMat, sx, 0.98, 0.66));
+      for (const sx of [-0.66, 0.66]) g.add(box(0.40, 0.10, 0.10, new THREE.MeshBasicMaterial({ color: 0xfff6dc }), sx, 0.72, 2.20));
+      const tail = box(1.68, 0.09, 0.08, new THREE.MeshBasicMaterial({ color: 0xff2226 }), 0, 0.78, -2.22);
+      tail.name = "brake_lights"; g.add(tail);
+      for (const w of [
+        makeWheelAssembly(0.34, 0.24, -0.86, 0.34, 1.38, { spokes: 5, rimColor: 0xcfd6de, name: "wheel_fl", steerName: "steer_fl" }),
+        makeWheelAssembly(0.34, 0.24,  0.86, 0.34, 1.38, { spokes: 5, rimColor: 0xcfd6de, name: "wheel_fr", steerName: "steer_fr" }),
+        makeWheelAssembly(0.34, 0.24, -0.86, 0.34, -1.36, { spokes: 5, rimColor: 0xcfd6de, name: "wheel_rl" }),
+        makeWheelAssembly(0.34, 0.24,  0.86, 0.34, -1.36, { spokes: 5, rimColor: 0xcfd6de, name: "wheel_rr" }),
+      ]) {
+        const spin = w.getObjectByName("wheel_fl") || w.getObjectByName("wheel_fr") || w.getObjectByName("wheel_rl") || w.getObjectByName("wheel_rr");
+        if (spin && spin instanceof THREE.Group) bakeStaticGroup(spin);
+        g.add(w);
+      }
+    }
+    bakeStaticGroup(g, new Set(["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr", "steer_fl", "steer_fr", "brake_lights"]));
   } else {
     const eb = kind === "ebike", fr = M(color ?? (eb ? 0x1f7ae0 : 0x2f9e6e));
     const mkW = (z: number) => { const t = new THREE.Mesh(new THREE.TorusGeometry(eb ? 0.24 : 0.33, 0.045, 6, 14), M(0x15171a)); t.rotation.y = Math.PI / 2; t.position.set(0, eb ? 0.28 : 0.37, z); return t; };

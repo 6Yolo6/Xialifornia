@@ -401,8 +401,9 @@ void main() {
   else {
     float sh = dist < 165.0 ? mix(1.0, shadowAt(vW, n), 0.65) : 1.0;
     float nl = max(dot(n, uLightDir), 0.0) * 0.82 + 0.18 * max(dot(-n, uLightDir), 0.0);
-    float crownAO = mix(0.68, 1.16, clamp(vS, 0.0, 1.0));
-    float dapple = 0.86 + 0.28 * vnoise(vW.xz * 1.65 + vW.y * 0.95);
+    float crownAO = mix(0.58, 1.18, clamp(vS, 0.0, 1.0)) * mix(0.76, 1.14, n.y * 0.5 + 0.5);
+    float leafMicro = 0.82 + 0.34 * vnoise(vW.xz * 2.25 + vW.y * 1.35) + 0.10 * (vnoiseG(vW.xz * 5.8) - 0.5);
+    float dapple = clamp(leafMicro, 0.70, 1.24);
     vec3 leafAlb = vC * crownAO * dapple;
     vec3 amb = mix(uAmbGround, uAmbSky, n.y * 0.5 + 0.5) + vec3(0.05, 0.05, 0.065) * uNight;
     col = leafAlb * (uSunColor * nl * sh + amb * (0.94 + 0.12 * n.y));
@@ -411,7 +412,7 @@ void main() {
     vec3 sssTint = leafAlb * vec3(1.18, 1.24, 0.72);
     col += sssTint * uSunColor * backLit * (0.58 + 0.35 * sh) * step(0.20, vS);
     vec3 H = normalize(uLightDir + V);
-    float leafSpec = powS(max(dot(n, H), 0.0), 22.0) * (0.12 + 0.22 * uWet) * step(0.22, vS) * sh;
+    float leafSpec = powS(max(dot(n, H), 0.0), 28.0) * (0.08 + 0.18 * uWet) * step(0.22, vS) * sh;
     col += uSunColor * leafSpec;
     col += leafAlb * headlight(vW, n) * 0.55;
   }

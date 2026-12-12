@@ -78,23 +78,32 @@ void main() {
   vec3 low = vec3(1.0, 0.33, 0.10) * uTint * uFx.x * smoothstep(-0.16, -0.01, uSunDir.y) * (1.0 - smoothstep(0.0, 0.42, uSunDir.y));
   refl = mix(refl, mix(uAmbSky * 1.1, uAmbSky * 0.6, uHaze.y) + low * 0.9, cl * 0.6);
   vec3 lightAmt = uSunColor * max(uLightDir.y, 0.0) * 0.5 + uAmbSky * 0.9;
-  vec3 deep = vec3(0.006, 0.045, 0.075), shallow = vec3(0.03, 0.26, 0.27);
-  vec3 body = mix(shallow, deep, smoothstep(0.0, 7.0, depth)) * lightAmt;
-  body = mix(body, vec3(0.20, 0.19, 0.13) * lightAmt, uWave > 1.8 ? 0.35 * smoothstep(12.0, 0.0, depth) : 0.0); // 风暴时近岸浑浊
-  // 次表面散射（SSS）：逆光浪峰透出翡翠绿海洋通透感
-  float sssFade = (1.0 - smoothstep(420.0, 1450.0, dist)) * (1.0 - smoothstep(140.0, 520.0, cameraPosition.y));
-  float crest = smoothstep(0.05, 0.65, wf.x / max(vAmp * 0.7, 0.08)) * smoothstep(0.05, 0.25, vAmp);
-  float backLit = powS(max(dot(V, -uLightDir + N * 0.42), 0.0), 3.0);
-  vec3 sss = vec3(0.04, 0.48, 0.42) * uSunColor * (crest * 0.45 + backLit * 0.55) * day * (1.0 - uHaze.y * 0.65) * sssFade;
+  // 三段物理水深吸收色阶：近岸浅碧 -> 海湾蔚蓝 -> 外海深靛（消除深水区异常斑块）
+  vec3 shallow = vec3(0.035, 0.25, 0.25);
+  vec3 midBay  = vec3(0.012, 0.095, 0.145);
+  vec3 deep    = vec3(0.005, 0.038, 0.072);
+  vec3 waterCol = mix(shallow, midBay, smoothstep(0.1, 4.8, depth));
+  waterCol = mix(waterCol, deep, smoothstep(4.5, 18.0, depth));
+  vec3 body = waterCol * lightAmt;
+  body = mix(body, vec3(0.18, 0.17, 0.12) * lightAmt, uWave > 1.8 ? 0.35 * smoothstep(12.0, 0.0, depth) : 0.0); // 风暴时近岸浑浊
+  // 物理约束次表面散射（SSS）：仅在近中景低空、且严格受逆光与薄浪尖调制时透出柔和海蓝绿
+  float sssFade = (1.0 - smoothstep(180.0, 720.0, dist)) * (1.0 - smoothstep(45.0, 220.0, cameraPosition.y));
+  float crest = smoothstep(0.18, 0.78, wf.x / max(vAmp * 0.75, 0.10)) * smoothstep(0.08, 0.32, vAmp);
+  float backLit = powS(max(dot(V, normalize(-uLightDir + N * 0.52)), 0.0), 4.0);
+  float coastalTrans = 0.35 + 0.65 * (1.0 - smoothstep(1.5, 10.0, depth));
+  vec3 sss = vec3(0.018, 0.19, 0.18) * uSunColor * (backLit * (0.45 + 0.55 * crest) * coastalTrans) * day * (1.0 - uHaze.y * 0.7) * sssFade;
   body += sss;
   vec3 col = mix(body, refl, fres);
-  // 太阳/月亮在海面上的长条形光带
+  // 太阳/月亮在海面上的长条形光带 + 细碎微浪日耀闪烁（Sun Glitter）
   float rough = clamp(0.12 + uWind.z * 0.012 + dist * 0.00002, 0.05, 0.6);
   float sd = max(dot(R, uLightDir), 0.0);
-  col += uSunColor * (powS(sd, mix(1400.0, 60.0, rough)) * 4.2 + powS(sd, 28.0) * 0.06) * (1.0 - uHaze.y);
+  float glitter = smoothstep(0.76, 0.96, vnoise(w * 2.6 + t * 28.0) * 0.55 + vnoiseG(w * 4.3 - t * 22.0) * 0.45) * (1.0 - smoothstep(220.0, 1400.0, dist));
+  col += uSunColor * (powS(sd, mix(1350.0, 65.0, rough)) * 3.8 + powS(sd, 120.0) * glitter * 1.45 + powS(sd, 26.0) * 0.06) * (1.0 - uHaze.y);
   // 泡沫：岸线 + 浪尖白帽
   float fn = vnoise(w * 1.6 + t * 30.0) * 0.6 + vnoiseG(w * 0.5 - t * 12.0) * 0.4;
-  float shore = smoothstep(1.3 + uWave * 0.8, 0.0, depth) * (0.45 + 0.55 * sin(depth * 5.0 - uTime * 1.3 + fn * 5.0)) ;
+  float surfBand1 = smoothstep(1.45 + uWave * 0.85, 0.0, depth) * (0.42 + 0.58 * sin(depth * 5.4 - uTime * 1.45 + fn * 4.6));
+  float surfBand2 = smoothstep(0.45, 0.0, depth) * 0.75;
+  float shore = max(surfBand1, surfBand2);
   float caps = smoothstep(0.55, 1.0, wf.x / max(vAmp * 0.55, 0.05)) * smoothstep(0.9, 2.4, uWave) + smoothstep(2.2, 3.8, uWave) * 0.25;
   float foam = clamp(shore * smoothstep(0.35, 0.75, fn + shore * 0.4) + caps * smoothstep(0.4, 0.8, fn), 0.0, 1.0);
   col = mix(col, (uSunColor * 0.5 + uAmbSky) * 0.85, foam * 0.85);
