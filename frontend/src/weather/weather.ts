@@ -30,6 +30,8 @@ export const PRESETS: WeatherPreset[] = [
 
 export const SEASONS = { spring: { name: "春", date: "04-12", note: "湿润、雾气、温暖" }, summer: { name: "夏", date: "07-22", note: "强烈阳光、积云、台风季" }, autumn: { name: "秋", date: "10-24", note: "通透天空、金色夕阳" }, winter: { name: "冬", date: "01-16", note: "柔和阳光、蓝调海景" } } as const;
 
+const defaultShadowMap = env.uShadowMap.value;
+
 export class Weather {
   date = CONFIG.time.startDate; hour = CONFIG.time.startHour; timeScale = CONFIG.time.secondsPerRealSecond; paused = false;
   presetId = "partly"; cur: WeatherParams = { ...PRESETS[1].p }; target: WeatherParams = { ...PRESETS[1].p };
@@ -45,7 +47,7 @@ export class Weather {
   configureShadows(enabled: boolean, size: number, radius: number) {
     const nearR = Math.max(52, Math.round(radius * 0.60));
     const farR = Math.max(240, Math.round(radius * 2.8));
-    const farSize = size >= 2048 ? 1024 : 1024;
+    const farSize = 1024;
     this.shadowEnabled = enabled; this.shadowSize = size; this.shadowRadius = nearR;
     this.shadowSizeFar = farSize; this.shadowRadiusFar = farR;
     this.farValid = false;
@@ -56,24 +58,27 @@ export class Weather {
     sc.updateProjectionMatrix();
     this.sun.shadow.bias = -0.00045;
     this.sun.shadow.normalBias = 0.14;
-    if (this.sun.shadow.mapSize.x !== size) {
+    if (!enabled || this.sun.shadow.mapSize.x !== size) {
       this.sun.shadow.mapSize.set(size, size);
       this.sun.shadow.map?.dispose();
       this.sun.shadow.map = null;
+      env.uShadowMap.value = defaultShadowMap;
     }
     // 远级联阴影：仅用于采样长距塔楼/大桥阴影，intensity=0 避免重复照亮内置材质
     this.sunFar.intensity = 0;
     this.sunFar.castShadow = enabled;
+    this.sunFar.shadow.autoUpdate = false;
     const fc = this.sunFar.shadow.camera;
     fc.left = -farR; fc.right = farR; fc.top = farR; fc.bottom = -farR;
     fc.near = 20; fc.far = 1650;
     fc.updateProjectionMatrix();
     this.sunFar.shadow.bias = -0.0009;
     this.sunFar.shadow.normalBias = 0.36;
-    if (this.sunFar.shadow.mapSize.x !== farSize) {
+    if (!enabled || this.sunFar.shadow.mapSize.x !== farSize) {
       this.sunFar.shadow.mapSize.set(farSize, farSize);
       this.sunFar.shadow.map?.dispose();
       this.sunFar.shadow.map = null;
+      env.uShadowMapFar.value = defaultShadowMap;
     }
     env.uShadowInfo.value.set(enabled ? 1 : 0, size, 0.00075, 0.15);
     env.uShadowInfoFar.value.set(enabled ? 1 : 0, farSize, 0.0013, 0.38);
@@ -183,8 +188,9 @@ export class Weather {
     const farActive = shStrength > 0.04 && camPos.y < 420;
     // 远级联阴影分帧更新：仅当首帧、相机移动 > 22m、太阳角变化 > 0.25° 或每 10 帧重绘一次，其余帧复用已有深度贴图（降 8x 远阴影开销）
     const farMoved = !this.farValid || !this.sunFar.shadow.map || Math.hypot(px - this.farLastX, pz - this.farLastZ) > 22 || Math.abs(this.sunEl - this.farLastEl) > 0.25 || Math.abs(this.sunAz - this.farLastAz) > 0.25 || (++this.farFrame >= 10);
-    this.sunFar.castShadow = farActive && farMoved;
-    if (this.sunFar.castShadow) {
+    this.sunFar.castShadow = farActive;
+    this.sunFar.shadow.needsUpdate = farActive && farMoved;
+    if (this.sunFar.shadow.needsUpdate) {
       snapCascade(this.sunFar, this.shadowRadiusFar, this.shadowSizeFar, 780);
       this.farLastX = px; this.farLastZ = pz; this.farLastEl = this.sunEl; this.farLastAz = this.sunAz; this.farFrame = 0; this.farValid = true;
     }
@@ -193,12 +199,12 @@ export class Weather {
       env.uShadowMat.value.copy(this.sun.shadow.matrix);
       if (this.sun.shadow.map) env.uShadowMap.value = this.sun.shadow.map.texture;
     }
-    if (this.sunFar.castShadow) {
+    if (this.sunFar.shadow.needsUpdate) {
       this.sunFar.shadow.updateMatrices(this.sunFar);
       env.uShadowMatFar.value.copy(this.sunFar.shadow.matrix);
-      if (this.sunFar.shadow.map) env.uShadowMapFar.value = this.sunFar.shadow.map.texture;
     }
-    env.uShadowInfo.value.set(shStrength, this.shadowSize, 0.00075, 0.15);
+    if (farActive && this.sunFar.shadow.map) env.uShadowMapFar.value = this.sunFar.shadow.map.texture;
+    env.uShadowInfo.value.set(this.sun.castShadow && this.sun.shadow.map ? shStrength : 0, this.shadowSize, 0.00075, 0.15);
     env.uShadowInfoFar.value.set(farActive && this.farValid && this.sunFar.shadow.map ? shStrength : 0, this.shadowSizeFar, 0.0013, 0.38);
   }
 

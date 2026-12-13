@@ -274,6 +274,7 @@ export class Terrain {
     for (const m of this.mats) m.uniforms.uGround.value = tex;
   }
   build(levels: number, grid: number) {
+    if (this.mats.length === levels && this.group.children[0]?.userData.grid === grid) return;
     this.group.clear();
     this.mats.forEach((m) => m.dispose()); this.mats = [];
     this.geos.forEach((g) => g.dispose()); this.geos = [];

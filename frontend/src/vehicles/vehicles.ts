@@ -20,7 +20,7 @@ export class Vehicle {
   nitro = 1; boosting = false; wheelSpin = 0;
   driftScore = 0; driftMult = 1; driftTime = 0; driftHold = 0;
   wingPitch = 0;
-  airborne = false; airTime = 0; airPeakY = 0; airStartX = 0; airStartZ = 0; airDist = 0; airRampId: string | null = null; rampCooldown = 0;
+  airborne = false; airTime = 0; airPeakY = 0; airStartX = 0; airStartY = 0; airStartZ = 0; airDist = 0; airRampId: string | null = null; rampCooldown = 0;
   // Cached sub-part references so sync()/driveHeli() avoid per-frame scene-graph traversals
   private _partsSig = -1;
   brakeLightMats: THREE.MeshBasicMaterial[] = [];
@@ -187,6 +187,7 @@ export class Vehicles {
     const v = this.current; if (!v) return;
     if (force) {
       this.stopParachute();
+      if (v.airborne) this.recoverAirborneCar(v);
       if (v.isAir) {
         const gy = Math.max(this.g.groundAt(v.pos.x, v.pos.z, v.pos.y), env.uSea.value);
         v.pos.y = gy;
@@ -194,6 +195,10 @@ export class Vehicles {
       v.speed = 0; v.latSpeed = 0; v.vy = 0; v.drifting = false; v.airborne = false; v.airDist = 0; v.airTime = 0; v.airRampId = null;
       this.sync(v);
       this.current = null;
+      return;
+    }
+    if (v.airborne) {
+      store.toast("车辆腾空中无法下车，请等待落地。", "warn", 2);
       return;
     }
     if (v.isAir) {
@@ -224,6 +229,47 @@ export class Vehicles {
       return;
     }
     p.pos.set(v.pos.x + Math.cos(v.yaw) * 1.8, v.pos.y + 0.1, v.pos.z - Math.sin(v.yaw) * 1.8); p.vy = 0;
+  }
+
+  private recoverAirborneCar(v: Vehicle, preferTakeoffRoad = false): boolean {
+    const world = this.g.world;
+    const surface = (way: number) => !(world.wayFlags[way] & (F.tunnel | F.steps));
+    const landing = () => world.nearestRoad(v.pos.x, v.pos.z, "car", 220, surface);
+    const takeoff = () => world.nearestRoad(v.airStartX, v.airStartZ, "car", 500, surface);
+    const road = preferTakeoffRoad ? takeoff() ?? landing() : landing() ?? takeoff();
+    if (road) {
+      const roadYaw = Math.atan2(road.dx, road.dz);
+      v.yaw = world.wayFlags[road.way] & F.oneway || Math.cos(v.yaw - roadYaw) >= 0 ? roadYaw : roadYaw + Math.PI;
+      v.pos.set(road.x, this.g.groundAt(road.x, road.z, road.y + 1.2), road.z);
+    } else {
+      v.pos.set(v.airStartX, this.g.groundAt(v.airStartX, v.airStartZ, v.airStartY), v.airStartZ);
+    }
+    v.speed = 0;
+    v.latSpeed = 0;
+    v.vy = 0;
+    v.pitch = 0;
+    v.suspPitch = 0;
+    v.suspRoll = 0;
+    v.braking = false;
+    v.drifting = false;
+    v.boosting = false;
+    v.airborne = false;
+    v.airPeakY = v.pos.y;
+    v.airStartX = v.pos.x;
+    v.airStartZ = v.pos.z;
+    v.airDist = 0;
+    v.airTime = 0;
+    v.airRampId = null;
+    v.driftScore = 0;
+    v.driftMult = 1;
+    v.driftTime = 0;
+    v.driftHold = 0;
+    if (this.current === v) {
+      this.g.player.pos.copy(v.pos);
+      this.g.player.yaw = v.yaw;
+      this.g.player.vy = 0;
+    }
+    return !!road;
   }
 
   bailoutParachute() {
@@ -354,8 +400,9 @@ export class Vehicles {
     if (v.flames) {
       v.flames.visible = v.boosting;
       if (v.boosting) {
-        const pulse = 0.82 + Math.sin(performance.now() * 0.045) * 0.25;
+        const pulse = 0.82 + Math.sin(env.uTime.value * 45) * 0.25;
         v.flames.scale.set(1, 1, pulse);
+        v.flames.position.z = -2.47 * (1 - pulse);
       }
     }
   }
@@ -367,6 +414,7 @@ export class Vehicles {
     v.airTime = 0;
     v.airPeakY = v.pos.y;
     v.airStartX = v.pos.x;
+    v.airStartY = v.pos.y;
     v.airStartZ = v.pos.z;
     v.airDist = 0;
     v.airRampId = rampId;
@@ -424,11 +472,8 @@ export class Vehicles {
         v.vy = 0;
         v.airRampId = null;
         if (gy < sea - 0.2) {
-          const safe = g.world.nearestRoad(v.airStartX, v.airStartZ, "car", 220);
-          if (safe) v.pos.set(safe.x, g.groundAt(safe.x, safe.z, safe.y + 1), safe.z);
-          else v.pos.set(v.airStartX, g.groundAt(v.airStartX, v.airStartZ, 200), v.airStartZ);
-          v.speed = 0; v.latSpeed = 0;
-          store.toast("飞跃落入海域！救援队已将车辆重置回岸上路面。", "warn", 3.5);
+          const onRoad = this.recoverAirborneCar(v, true);
+          store.toast(onRoad ? "飞跃落入海域！车辆已回到附近路面。" : "附近没有可行驶道路，车辆已返回起跳点。", "warn", 3.5);
         } else {
           v.pos.y = gy;
           v.suspPitch = 0.09;
@@ -558,7 +603,7 @@ export class Vehicles {
         v.driftMult = Math.min(5, 1 + Math.floor(v.driftTime / 1.35));
         const deltaPts = Math.abs(v.latSpeed) * Math.abs(v.speed) * dt * 1.15 * v.driftMult;
         v.driftScore += deltaPts;
-        g.sys.gta?.onDriftPoints?.(deltaPts, v.driftScore, v.driftMult);
+        g.sys.gta?.onDriftPoints?.(deltaPts, v.driftScore, v.driftMult, v);
       } else if (v.driftHold > 0) {
         v.driftHold -= dt;
         if (v.driftHold <= 0) {

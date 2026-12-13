@@ -8,6 +8,12 @@ varying vec3 vDir;
 uniform vec3 uCam; uniform float uSteps;
 ${ENV_PARS}
 float hash21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float cloudJitter(uvec2 pixel) {
+  uint seed = pixel.x | (pixel.y << 16u);
+  seed = (seed ^ (seed >> 16u)) * 0x7feb352du;
+  seed = (seed ^ (seed >> 15u)) * 0x846ca68bu;
+  return float(seed ^ (seed >> 16u)) * (1.0 / 4294967296.0) - 0.5;
+}
 float cloudDensity(vec3 p, float cover, bool cheap) {
   float hf = clamp((p.y - 1500.0) / 1700.0, 0.0, 1.0);
   vec2 q = p.xz * 0.00030 + uCloudOff * 40.0;
@@ -22,7 +28,7 @@ void main() {
   vec3 sun = uSunDir;
   float se = sun.y;
   vec3 col = skyBase(vec3(d.x, abs(d.y), d.z), sun);
-  float day = smoothstep(-0.10, 0.22, se), low = 1.0 - smoothstep(0.02, 0.34, se), tw = smoothstep(-0.32, -0.02, se);
+  float day = smoothstep(-0.10, 0.22, se), low = 1.0 - smoothstep(0.02, 0.34, se);
   float cosG = dot(d, sun);
   // 星空与月亮
   if (d.y > 0.0) {
@@ -30,24 +36,30 @@ void main() {
     if (nightF > 0.01) {
       vec2 sp = vec2(atan(d.x, d.z + 1e-5), asin(clamp(d.y, -1.0, 1.0))) * 190.0; vec2 id = floor(sp);
       float st = hash21(id); vec2 o = fract(sp) - 0.5 - (vec2(hash21(id + 3.1), hash21(id + 7.7)) - 0.5) * 0.6;
-      col += vec3(0.9, 0.95, 1.0) * step(0.985, st) * smoothstep(0.12, 0.0, length(o)) * nightF * (0.6 + 0.4 * sin(uTime * 3.0 + st * 60.0)) * 1.6 * smoothstep(0.0, 0.2, d.y);
+      col += vec3(0.9, 0.95, 1.0) * step(0.985, st) * (1.0 - smoothstep(0.0, 0.12, length(o))) * nightF * (0.6 + 0.4 * sin(uTime * 3.0 + st * 60.0)) * 1.6 * smoothstep(0.0, 0.2, d.y);
     }
-    float cm = dot(d, uMoonDir), illum = 0.3 + 0.7 * sin(uMoonPhase * 3.14159);
-    col += vec3(0.85, 0.9, 1.0) * (smoothstep(0.99988, 0.99993, cm) * 1.4 + powS(max(cm, 0.0), 4000.0) * 0.12) * illum * (1.0 - day) * (1.0 - uHaze.y * 0.8);
+    float moonRise = smoothstep(sin(radians(8.0)), sin(radians(10.0)), uMoonDir.y);
+    float moonVisibility = moonRise * (1.0 - smoothstep(-0.12, -0.025, se));
+    if (moonVisibility > 0.0) {
+      float cm = clamp(dot(d, uMoonDir), 0.0, 1.0), illum = 0.3 + 0.7 * sin(uMoonPhase * 3.14159);
+      col += vec3(0.85, 0.9, 1.0) * (smoothstep(0.99988, 0.99993, cm) * 1.4 + powS(cm, 4000.0) * 0.12) * illum * moonVisibility * (1.0 - uHaze.y * 0.8);
+    }
   }
   // 太阳圆盘
   vec3 warm = mix(vec3(1.0, 0.30, 0.08), vec3(1.0, 0.92, 0.80), smoothstep(-0.02, 0.35, se)) * mix(uTint, vec3(1.0), smoothstep(0.0, 0.4, se));
-  float disc = smoothstep(0.99975, 0.99992, cosG) * smoothstep(-0.03, 0.01, d.y);
+  float disc = smoothstep(0.99975, 0.99992, cosG) * smoothstep(0.0, 0.01, d.y);
   col += warm * disc * 10.0 * (1.0 - uHaze.y);
   vec3 sunLit = mix(vec3(1.0, 0.36, 0.10), vec3(1.0, 0.95, 0.86), smoothstep(0.0, 0.30, se)) * mix(uTint, vec3(1.0), smoothstep(0.0, 0.4, se)) * mix(0.0, 1.12, smoothstep(-0.11, 0.07, se));
-  float gold = smoothstep(0.36, 0.04, se) * smoothstep(-0.14, 0.0, se), dusk = smoothstep(0.03, -0.09, se) * smoothstep(-0.36, -0.12, se);
+  float gold = (1.0 - smoothstep(0.04, 0.36, se)) * smoothstep(-0.14, 0.0, se), dusk = (1.0 - smoothstep(-0.09, 0.03, se)) * smoothstep(-0.36, -0.12, se);
   vec3 fireCol = vec3(1.0, 0.24, 0.05) * uTint * 1.55;
   float duskLit = smoothstep(-0.16, -0.01, se) * low;
   vec3 ambC = mix(vec3(0.014, 0.018, 0.032), vec3(0.50, 0.57, 0.70), day) * (1.0 - uHaze.y * 0.45);
   ambC = mix(ambC, vec3(0.19, 0.14, 0.23) * mix(vec3(1.0), uTint, 0.5), clamp(gold * 0.72 + dusk * 0.5, 0.0, 1.0));
   float lightn = uFx.w * (0.5 + 0.5 * sin(atan(d.x, d.z + 1e-5) * 3.0 + uTime));
   float fk = clamp(uFx.x, 0.0, 1.0) * duskLit, towerMask = 0.0;
-  vec3 fireNear = mix(vec3(1.0, 0.15, 0.05), vec3(1.0, 0.52, 0.14), powS(max(cosG, 0.0), 3.0)) * uTint * 1.55;   // 远离太阳偏深红，靠近太阳偏金
+  float sunFacing = max(cosG, 0.0);
+  float sunLobe = sunFacing * sunFacing * sunFacing;
+  vec3 fireNear = mix(vec3(1.0, 0.15, 0.05), vec3(1.0, 0.52, 0.14), sunLobe) * uTint * 1.55;   // 远离太阳偏深红，靠近太阳偏金
   // 卷云（高空，最后被照亮）
   if (d.y > 0.02 && uCloud.z > 0.01) {
     float altCirrus = max(1200.0, 13000.0 - uCam.y);
@@ -65,19 +77,19 @@ void main() {
     float top = (0.40 * exp(-da * da * 1.6) + 0.10 * exp(-(da - 0.9) * (da - 0.9) * 4.0) + 0.07 * exp(-(da + 1.1) * (da + 1.1) * 3.0)) * uCloud.w;
     float bump = (fbm(vec2(da * 5.0 + 3.0, e * 9.0) * 3.0 + uCloudOff * 3.0) - 0.5);
     float body = smoothstep(0.0, 0.05, top + bump * 0.16 - e);
-    float anvil = smoothstep(0.03, 0.0, abs(e - top * 0.93) - 0.012) * smoothstep(1.3, 0.2, abs(da)) * step(0.05, top);
+    float anvil = (1.0 - smoothstep(0.0, 0.03, abs(e - top * 0.93) - 0.012)) * (1.0 - smoothstep(0.2, 1.3, abs(da))) * step(0.05, top);
     body = max(body, anvil * 0.8) * smoothstep(-0.02, 0.01, d.y + 0.02);
     float hf = clamp(e / max(top, 0.05), 0.0, 1.0);
     float side = powS(max(dot(normalize(vec3(d.x, 0.0, d.z) + vec3(1e-5, 0.0, 1e-5)), normalize(vec3(sun.x, 0.0, sun.z) + vec3(1e-5, 0.0, 1e-5))) * 0.5 + 0.5, 0.0), 0.7);
     vec3 baseC = mix(vec3(0.045, 0.05, 0.065), vec3(0.30, 0.33, 0.40), day) * (0.6 + 0.4 * side);
     vec3 topC = sunLit * (0.75 + 0.5 * (bump + 0.5)) * (0.45 + 0.75 * side) + ambC * 0.5;
     vec3 cc = mix(baseC, topC, smoothstep(0.25, 0.95, hf + bump * 0.5));
-    cc = mix(cc, cc * vec3(0.5, 0.48, 0.58), fk * smoothstep(0.6, 0.1, hf));          // 云底保持深灰
-    cc += fireCol * uFx.x * duskLit * smoothstep(0.55, 0.0, hf) * 0.2 * side;         // 云底被夕阳染红
-    cc += vec3(1.0, 0.45, 0.62) * uTint * duskLit * smoothstep(0.03, 0.0, abs(top + bump * 0.16 - e)) * 0.8; // 紫红色云缘
-    cc += vec3(0.7, 0.8, 1.0) * lightn * 2.5 * smoothstep(0.8, 0.1, hf);
+    cc = mix(cc, cc * vec3(0.5, 0.48, 0.58), fk * (1.0 - smoothstep(0.1, 0.6, hf)));          // 云底保持深灰
+    cc += fireCol * uFx.x * duskLit * (1.0 - smoothstep(0.0, 0.55, hf)) * 0.2 * side;         // 云底被夕阳染红
+    cc += vec3(1.0, 0.45, 0.62) * uTint * duskLit * (1.0 - smoothstep(0.0, 0.03, abs(top + bump * 0.16 - e))) * 0.8; // 紫红色云缘
+    cc += vec3(0.7, 0.8, 1.0) * lightn * 2.5 * (1.0 - smoothstep(0.1, 0.8, hf));
     col = mix(col, cc, body * 0.97); towerMask = body;
-    float veil = smoothstep(0.16, 0.0, e) * smoothstep(1.5, 0.3, abs(da)) * (0.45 + 0.55 * fbm3(vec2(da * 26.0, e * 1.5 + uTime * 0.02))) * uCloud.w;
+    float veil = (1.0 - smoothstep(0.0, 0.16, e)) * (1.0 - smoothstep(0.3, 1.5, abs(da))) * (0.45 + 0.55 * fbm3(vec2(da * 26.0, e * 1.5 + uTime * 0.02))) * uCloud.w;
     col = mix(col, mix(vec3(0.05, 0.055, 0.07), vec3(0.42, 0.45, 0.5), day) + sunLit * 0.08, veil * 0.55);
   }
   // 积云：穿过云层平板的光线步进
@@ -95,10 +107,11 @@ void main() {
       acc = lit * a; T = 1.0 - a;
     } else {
       float dt = (tt - tb) / uSteps;
-      float jit = 0.5 + (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) * 0.6;   // 交错梯度噪声抖动起步，减轻分层条纹
+      float start = tb + dt * 0.5 + cloudJitter(uvec2(gl_FragCoord.xy)) * min(dt * 0.24, 48.0);
+      vec3 silver = sunLit * (0.9 * sunLobe * sunLobe);
       for (float i = 0.0; i < 16.0; i++) {
         if (i >= uSteps || T < 0.03) break;
-        vec3 p = uCam + d * (tb + dt * (i + jit));
+        vec3 p = uCam + d * (start + dt * i);
         float dn = cloudDensity(p, uCloud.x, false);
         if (dn > 0.008) {
           float hf = clamp((p.y - 1500.0) / 1700.0, 0.0, 1.0);
@@ -106,7 +119,7 @@ void main() {
           float lightT = exp(-sh * 2.1 * uCloud.y);
           float powder = 1.0 - exp(-dn * 6.0);
           vec3 lit = sunLit * lightT * (0.5 + 0.6 * hf) * mix(1.0, powder * 1.6, 0.4) + ambC * (0.5 + 0.4 * hf) * (1.0 - uHaze.y * 0.3) * mix(1.0, 0.5, fk);
-          lit += sunLit * powS(max(cosG, 0.0), 6.0) * lightT * 0.9;                                  // 向阳银边
+          lit += silver * lightT * (1.0 - 0.35 * powder);                                              // 向阳银边
           lit += fireNear * uFx.x * duskLit * (1.0 - hf * 0.8) * (0.05 + 1.3 * exp(-sh * 3.0));             // 火烧云：低角度阳光照亮云底，被遮挡的云体留在暗紫色里
           lit += vec3(0.75, 0.82, 1.0) * lightn * 3.0;
           lit *= mix(1.0, 0.42, uHaze.y * (1.0 - hf));                                                // 阴雨云底更暗
@@ -123,7 +136,7 @@ void main() {
     cl *= mix(1.0, 0.9 * (1.0 - exp(-mx / 0.9)) / max(mx, 1e-3), fk);
     col = mix(col, mix(hz, cl, fade), (1.0 - T) * smoothstep(0.015, 0.07, d.y) * (1.0 - towerMask * 0.82));   // 积雨云塔高出积云层
     // 云隙体积光
-    float rays = uFx.y * powS(max(cosG, 0.0), 5.0) * smoothstep(-0.08, 0.1, se);
+    float rays = uFx.y * sunLobe * sunFacing * sunFacing * smoothstep(-0.08, 0.1, se);
     if (rays > 0.002) {
       vec3 up = abs(sun.y) > 0.95 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
       vec3 sx = normalize(cross(up, sun)), sy = cross(sun, sx);
@@ -135,7 +148,7 @@ void main() {
   }
   // 低空雨雾
   col = mix(col, uFogColor, clamp(uFx.z * 0.55 * powS(1.0 - max(d.y, 0.0), 3.0), 0.0, 1.0));
-  if (d.y < 0.0) col = mix(col, uFogColor, smoothstep(0.0, -0.06, d.y));
+  if (d.y < 0.0) col = mix(col, uFogColor, 1.0 - smoothstep(-0.06, 0.0, d.y));
   gl_FragColor = vec4(safeHDR(col), 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>

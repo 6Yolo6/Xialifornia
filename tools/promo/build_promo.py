@@ -1,28 +1,54 @@
+import argparse
+import json
 import math
 import pathlib
+import re
 import subprocess
 import sys
+import textwrap
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
+PACKAGE_JSON = ROOT / "frontend" / "package.json"
+VERSION = json.loads(PACKAGE_JSON.read_text(encoding="utf-8"))["version"]
+if not isinstance(VERSION, str) or not re.fullmatch(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?", VERSION):
+    raise ValueError(f"Invalid frontend/package.json version: {VERSION!r}")
+LANDMARK_MANIFEST = ROOT / "frontend" / "public" / "models" / "landmarks" / "manifest.json"
+LANDMARK_MODEL_COUNT = sum(not model.get("reusable", False) for model in json.loads(LANDMARK_MANIFEST.read_text(encoding="utf-8"))["models"])
+PARSER = argparse.ArgumentParser(description="Build the Xialifornia promo video")
+PARSER.add_argument("--fps", type=int, choices=(30, 60), default=30)
+PARSER.add_argument("--lite", action="store_true")
+PARSER.add_argument("--assemble-only", action="store_true")
+ARGS = PARSER.parse_args()
 WORK = ROOT / "tools" / "promo" / "work"
 CLIPS = WORK / "clips"
 SHOTS = ROOT / "docs" / "screenshots"
 OV_DIR = WORK / "overlays"
 SEG_DIR = WORK / "segs"
 OUT_DIR = ROOT / "docs" / "promo"
-OUT_MP4 = OUT_DIR / "Xialifornia-Promo-v0.1.mp4"
+OUT_MP4 = OUT_DIR / f"Xialifornia-Promo-v{VERSION}.mp4"
 SOUNDTRACK = WORK / "soundtrack.wav"
+REQUIRED_SHOTS = (
+    "accept-03-ferry-sailing.jpg",
+    "accept-08-metro-cabin.jpg",
+    "model-xiangan-t1.jpg",
+    "upgrade-02-huandao-bikeway-golden.jpg",
+    "model-bagua.jpg",
+    "upgrade-09-health-trail-linhai.jpg",
+    "p1_p4_04_gta_sports_wanted.jpg",
+    "gta_heli_checkpoint.jpg",
+    "v0.3-towers.jpg",
+    "v0.3-baicheng.jpg",
+    "upgrade-12-sky-bikeway.jpg",
+    "v0.3-showroom.jpg",
+    "v0.3-skyline.jpg",
+)
 
 for d in (OV_DIR, SEG_DIR, OUT_DIR):
     d.mkdir(parents=True, exist_ok=True)
 
 W, H = 1920, 1080
-FPS = 30
-if "--fps" in sys.argv:
-    _i = sys.argv.index("--fps")
-    if _i + 1 < len(sys.argv):
-        FPS = max(24, min(60, int(sys.argv[_i + 1])))
+FPS = ARGS.fps
 BPM = 116.0
 BAR = 4.0 * 60.0 / BPM  # 2.0689655 s
 
@@ -69,7 +95,7 @@ def font(path: str, size: int) -> ImageFont.FreeTypeFont:
 def run_ff(args: list[str], desc: str = ""):
     if desc:
         print(f"[ffmpeg] {desc}", flush=True)
-    res = subprocess.run(["ffmpeg", "-y", "-loglevel", "warning", *args], capture_output=True, text=True)
+    res = subprocess.run(["ffmpeg", "-y", "-loglevel", "warning", *args], capture_output=True, encoding="utf-8", errors="replace")
     if res.returncode != 0:
         print(res.stderr, file=sys.stderr)
         raise RuntimeError(f"ffmpeg failed ({desc}): {res.returncode}")
@@ -278,6 +304,17 @@ def make_quad_collage(out_path: pathlib.Path, heading_en: str, heading_zh: str, 
     bg.convert("RGB").save(out_path, quality=95)
 
 
+def source_lines(filename: str, start: str, end: str) -> list[tuple[str, str]]:
+    code = (ROOT / filename).read_text(encoding="utf-8")
+    begin = code.index(start)
+    excerpt = textwrap.dedent(code[code.rfind("\n", 0, begin) + 1:code.index(end, begin) + len(end)])
+    lines = []
+    for line in excerpt.splitlines():
+        kind = "kw" if line.strip().startswith(("const ", "if ", "for ", "return ")) else "fn" if "(" in line else "plain"
+        lines.append((kind, line))
+    return lines
+
+
 def draw_code_window(base: Image.Image, box, filename: str, lines: list[tuple[str, str]]):
     x0, y0, x1, y1 = box
     d = ImageDraw.Draw(base)
@@ -300,7 +337,8 @@ def draw_code_window(base: Image.Image, box, filename: str, lines: list[tuple[st
         "str": (152, 235, 152, 255),
         "plain": (232, 242, 252, 250),
     }
-    f_code = font(FONT_MONO_R, 21)
+    longest = max(len(text) for _, text in lines)
+    f_code = font(FONT_MONO_R, min(20, int((x1 - x0 - 80) / (longest * 0.61))))
     f_code_zh = font(FONT_ZH, 20)
     f_ln = font(FONT_MONO_R, 19)
     cy = y0 + 78
@@ -316,8 +354,8 @@ def make_code_overlay(out_path: pathlib.Path, eyebrow: str, title_zh: str, filen
     # Left gradient backdrop so code is razor-sharp while right side reveals live 3D 4S showroom!
     grad = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     gd = ImageDraw.Draw(grad)
-    for x in range(1380):
-        u = x / 1380.0
+    for x in range(990):
+        u = x / 990.0
         a = int(238 * (1.0 - max(0.0, (u - 0.56) / 0.44) ** 1.5))
         gd.line([(x, 0), (x, H)], fill=(6, 12, 22, a))
     img.alpha_composite(grad)
@@ -325,30 +363,30 @@ def make_code_overlay(out_path: pathlib.Path, eyebrow: str, title_zh: str, filen
 
     d = ImageDraw.Draw(img)
     d.text((86, 118), eyebrow, font=font(FONT_ZH_B, 22), fill=(116, 216, 255, 255), anchor="lm")
-    d.text((86, 168), title_zh, font=font(FONT_ZH_B, 46), fill=(250, 252, 255, 255), anchor="lm")
+    d.text((86, 168), title_zh, font=font(FONT_ZH_B, 40), fill=(250, 252, 255, 255), anchor="lm")
 
-    draw_code_window(img, (86, 224, 1088, 720), filename, code_lines)
+    draw_code_window(img, (86, 224, 762, 640), filename, code_lines)
 
     # 3 Engineering Metric Pills along the bottom
     mx = 86
-    mw = 318
-    gap = 24
+    mw = 216
+    gap = 14
     for val, lbl in metrics:
-        draw_rounded_box(d, [mx, 756, mx + mw, 944], 18, fill=(10, 20, 36, 215), outline=(255, 188, 96, 125), width=2)
-        d.text((mx + 26, 818), val, font=font(FONT_EN_B, 42), fill=(255, 206, 112, 255), anchor="lm")
-        d.text((mx + 26, 886), lbl, font=font(FONT_ZH, 22), fill=(214, 232, 248, 245), anchor="lm")
+        draw_rounded_box(d, [mx, 674, mx + mw, 824], 18, fill=(10, 20, 36, 215), outline=(255, 188, 96, 125), width=2)
+        d.text((mx + mw // 2, 722), val, font=font(FONT_EN_B, 34), fill=(255, 206, 112, 255), anchor="mm")
+        d.text((mx + mw // 2, 776), lbl, font=font(FONT_ZH, 20), fill=(214, 232, 248, 245), anchor="mm")
         mx += mw + gap
 
     # Right corner subtle badge
     draw_rounded_box(d, [1520, 96, 1836, 146], 24, fill=(8, 16, 30, 185), outline=(116, 216, 255, 130), width=2)
-    d.text((1678, 121), "LIVE 3D ENGINE · 60 FPS TARGET", font=font(FONT_MONO, 17), fill=(158, 230, 255, 255), anchor="mm")
+    d.text((1678, 121), f"ENGINE CAPTURE · {FPS} FPS", font=font(FONT_MONO, 17), fill=(158, 230, 255, 255), anchor="mm")
 
     img.save(out_path)
 
 
 def make_end_slate(out_path: pathlib.Path):
     # Blurred moody backdrop from our high-altitude golden skyline screenshot
-    bg = fit_cover(Image.open(SHOTS / "p1_p4_07_highalt_hlod_skyline.jpg").convert("RGBA"), W, H)
+    bg = fit_cover(Image.open(SHOTS / "v0.3-skyline.jpg").convert("RGBA"), W, H)
     bg = bg.filter(ImageFilter.GaussianBlur(18))
     tint = Image.new("RGBA", (W, H), (6, 12, 24, 198))
     bg.alpha_composite(tint)
@@ -372,8 +410,8 @@ def make_end_slate(out_path: pathlib.Path):
 
     # 3 feature pills
     pills = [
-        ("PLAYTEST v0.1.0", (255, 198, 108)),
-        ("23.76 MB 单文件离线直玩", (130, 228, 255)),
+        (f"PLAYTEST v{VERSION}", (255, 198, 108)),
+        ("单文件离线直玩", (130, 228, 255)),
         ("Three.js · WebGL2 · OSM", (166, 240, 166)),
     ]
     pw, ph, gap = 360, 56, 26
@@ -388,27 +426,27 @@ def make_end_slate(out_path: pathlib.Path):
     d.text((960, 734), "OPEN SOURCE ON GITHUB  ·  DOWNLOAD SINGLE-HTML RELEASE", font=font(FONT_EN_B, 19), fill=(176, 206, 232, 235), anchor="mm")
     d.text((960, 768), "github.com/6Yolo6/Xialifornia", font=font(FONT_MONO, 28), fill=(255, 228, 148, 255), anchor="mm")
 
-    d.text((960, 916), "Map Data © OpenStreetMap contributors (ODbL)  ·  46 Procedural Blender 5.1 PBR Models  ·  100% Live Engine Capture", font=font(FONT_EN_B, 18), fill=(142, 168, 194, 210), anchor="mm")
+    d.text((960, 916), f"Map Data © OpenStreetMap contributors (ODbL)  ·  {LANDMARK_MODEL_COUNT} Blender PBR Landmark Models  ·  Live Engine Capture", font=font(FONT_EN_B, 18), fill=(142, 168, 194, 210), anchor="mm")
 
     bg.convert("RGB").save(out_path, quality=95)
 
 
 def render_video_seg(clip_path: pathlib.Path, overlay_path: pathlib.Path, target_dur: float, out_seg: pathlib.Path,
-                     ov_in: float = 0.45, ov_out_before_end: float = 0.55, grade: str = "eq=contrast=1.06:saturation=1.10:brightness=0.01"):
-    src_dur = probe_duration(clip_path)
-    # 素材时长充足时保持 1.0x 原速零插帧，不足时再轻度平滑拉伸
-    pts_factor = 1.0 if src_dur >= target_dur + 0.05 else max(0.65, min(1.55, target_dur / max(2.5, src_dur - 0.12)))
+                     ov_in: float = 0.45, ov_out_before_end: float = 0.55, grade: str = "eq=contrast=1.06:saturation=1.10:brightness=0.01",
+                     start: float = 0.0):
+    if probe_duration(clip_path) + 1 / FPS < start + target_dur:
+        raise ValueError(f"{clip_path.name} 时长不足，请重新录制该镜头。")
     ov_fade_out_start = max(ov_in + 0.5, target_dur - ov_out_before_end)
     fc = (
-        f"[0:v]setpts={pts_factor:.5f}*PTS,fps={FPS},scale={W}:{H}:flags=lanczos,"
+        f"[0:v]setpts=PTS-STARTPTS,fps={FPS},scale={W}:{H}:flags=lanczos,"
         f"{grade},vignette=PI/6,trim=duration={target_dur:.4f},setpts=PTS-STARTPTS[base];"
         f"[1:v]format=rgba,fade=t=in:st={ov_in:.3f}:d=0.45:alpha=1,"
         f"fade=t=out:st={ov_fade_out_start:.3f}:d=0.45:alpha=1[ov];"
         f"[base][ov]overlay=0:0:shortest=1,format=yuv420p[v]"
     )
     run_ff([
-        "-i", str(clip_path),
-        "-loop", "1", "-t", f"{target_dur:.4f}", "-i", str(overlay_path),
+        "-ss", f"{start:.6f}", "-i", str(clip_path),
+        "-loop", "1", "-framerate", str(FPS), "-t", f"{target_dur:.4f}", "-i", str(overlay_path),
         "-filter_complex", fc, "-map", "[v]",
         "-r", str(FPS), "-c:v", "libx264", "-preset", "medium", "-crf", "16", "-pix_fmt", "yuv420p",
         str(out_seg),
@@ -438,7 +476,7 @@ def render_kenburns_seg(img_path: pathlib.Path, target_dur: float, out_seg: path
         )
         run_ff([
             "-i", str(img_path),
-            "-loop", "1", "-t", f"{target_dur:.4f}", "-i", str(overlay_path),
+            "-loop", "1", "-framerate", str(FPS), "-t", f"{target_dur:.4f}", "-i", str(overlay_path),
             "-filter_complex", fc, "-map", "[v]",
             "-r", str(FPS), "-c:v", "libx264", "-preset", "medium", "-crf", "16", "-pix_fmt", "yuv420p",
             str(out_seg),
@@ -454,7 +492,12 @@ def render_kenburns_seg(img_path: pathlib.Path, target_dur: float, out_seg: path
 
 
 def main():
-    assemble_only = "--assemble-only" in sys.argv
+    missing_shots = [name for name in REQUIRED_SHOTS if not (SHOTS / name).is_file()]
+    if missing_shots:
+        listing = "\n".join(f"  {SHOTS / name}" for name in missing_shots)
+        raise FileNotFoundError(f"Missing promo screenshots:\n{listing}")
+
+    assemble_only = ARGS.assemble_only
     if not assemble_only:
         print("=== Step 1: Generating cinematic overlays, code cards & screenshot collages ===", flush=True)
     ov_title = OV_DIR / "ov01_title.png"
@@ -464,9 +507,9 @@ def main():
     make_caption_overlay(
         ov_timelapse,
         "REAL-TIME ATMOSPHERE  ·  实机昼夜延时",
-        "加州日落到鹭岛星夜 · 实时光影演进",
-        "双级联 CSM 动态阴影  ·  HDR 泛光  ·  实时潮汐海面与星空月升",
-        badge_right="16:54 → 20:36  LIVE",
+        "从最后一缕夕阳到双子塔亮灯",
+        "世茂海峡大厦  ·  动态阴影  ·  逐窗亮灯  ·  鹭江夜色",
+        badge_right="16:54 - 20:36",
     )
 
     ov_drive = OV_DIR / "ov03_drive.png"
@@ -474,16 +517,16 @@ def main():
         ov_drive,
         "LIVE GAMEPLAY  ·  环岛路实机超跑驾驶",
         "椰风海韵 · GT-X 超级跑车滨海巡航",
-        "环岛路四层 3D 慢行系统  ·  凤凰木与椰林大道  ·  悬架倾侧与漂移尾迹",
+        "沿着环岛路加速出弯，穿过凤凰木和椰林",
         badge_right="GT-X SUPERCAR · LIVE",
     )
 
     ov_rain = OV_DIR / "ov04_rain.png"
     make_caption_overlay(
         ov_rain,
-        "NEXT-GEN PBR  ·  暴雨霓虹夜景",
-        "雨夜湿滑反射 · 3D 视差室内光影",
-        "Ray-Box 程序化室内窗景  ·  实时暴雨粒子  ·  次时代建筑立面细节",
+        "AFTER DARK  ·  暴雨夜航",
+        "雨幕下的演武大桥",
+        "沿海岸线升高，俯瞰灯火中的思明区",
         badge_right="RAINSTORM · 21:15",
     )
 
@@ -503,7 +546,7 @@ def main():
     quad2 = OV_DIR / "quad05b_sandbox.jpg"
     make_quad_collage(
         quad2,
-        "SIX DISTRICTS, ONE ISLAND  ·  46 组 BLENDER PBR 地标与沙盒玩法",
+        f"SIX DISTRICTS, ONE ISLAND  ·  {LANDMARK_MODEL_COUNT} 组 BLENDER PBR 地标与沙盒玩法",
         "从闽南古韵到五星通缉海陆空沙盒",
         [
             ("model-bagua.jpg", "鼓浪屿八卦楼（风琴博物馆）", "HAND-CRAFTED BLENDER 5.1 PBR"),
@@ -517,49 +560,27 @@ def main():
     make_code_overlay(
         ov_code1,
         "BUILT WITH CODE  ·  架构与渲染核心",
-        "WebWorker 异步流式分块 + Early-Z 海面着色器",
-        "frontend/src/world/chunk.worker.ts  &  ocean.ts",
+        "靠近时，树冠和叶片逐株切换",
+        "frontend/src/world/treeBatches.ts",
+        source_lines("frontend/src/world/treeBatches.ts", "const near = this.near;", "near.computeBoundingSphere();"),
         [
-            ("comment", "// 后台 WebWorker：真实 OSM 路网 + DEM 双线性高程异步构建"),
-            ("kw", "const hAt = (x: number, z: number) => {"),
-            ("plain", "  const fx = clamp((x - OX) / 32), fz = clamp((z - OZ) / 32);"),
-            ("fn", "  return bilerp(H, fx, fz) * 0.05;  // Int16Array 极致内存压缩"),
-            ("kw", "};"),
-            ("plain", ""),
-            ("comment", "// GLSL 海面 Early-Z 硬件剔除：内陆像素零片元着色开销"),
-            ("kw", "float y = depth < -2.4 ? (th - 6.0) : (uSea + waveField(w).x);"),
-            ("fn", "float waveCnt = dist < 450.0 ? 6.0 : (dist < 1800.0 ? 3.0 : 2.0);"),
-            ("str", "// 全市 28,000+ 建筑合批为单 DrawCall 远景 HLOD 天际线"),
-        ],
-        [
-            ("100% OSM", "真实厦门六区一岛路网地形"),
-            ("108 Geoms", "极致几何纹理驻留压缩"),
-            ("Single DC", "全市 2.8 万栋 HLOD 天际线"),
+            ("270 m", "切入近景模型"),
+            ("330 m", "换回远景模型"),
+            ("LOD", "按距离分配细节"),
         ],
     )
 
     ov_code2 = OV_DIR / "ov06b_code_pack.png"
     make_code_overlay(
         ov_code2,
-        "EXTREME PACKAGING  ·  单文件离线黑科技",
-        "内置 VFS 虚拟文件系统 · 单个 HTML 双击即玩",
-        "tools/package_single_html.py  (Gzip + Blob VFS)",
+        "OFFLINE PLAY  ·  单文件试玩版",
+        "把厦门装进一个 HTML 文件",
+        "tools/package_single_html.py",
+        source_lines("tools/package_single_html.py", "function getBlobUrl(path)", "\n    }"),
         [
-            ("comment", "# 将 35.16 MB 引擎、Worker、地图包与 46 组 GLB 压缩进单文件 HTML"),
-            ("kw", "rawBuf = await new Response("),
-            ("fn", '  gzStream.pipeThrough(new DecompressionStream("gzip"))'),
-            ("kw", ").arrayBuffer();"),
-            ("plain", ""),
-            ("comment", "// 零服务器依赖：拦截 fetch / Worker / Image 直读内存 Blob"),
-            ("kw", "window.fetch = async (input) => {"),
-            ("fn", "  const key = resolveVfsPath(input);"),
-            ("str", '  return key ? new Response(vfs.get(key)) : origFetch(input);'),
-            ("kw", "};"),
-        ],
-        [
-            ("46 PBR", "Blender 5.1 地标与载具模型"),
-            ("23.76 MB", "完整单文件离线 HTML 试玩版"),
-            ("Zero Setup", "Chrome / Edge 双击直接运行"),
+            (f"{LANDMARK_MODEL_COUNT} PBR", "城市地标模型"),
+            ("Blob URL", "本地资源读取"),
+            ("HTML", "双击离线游玩"),
         ],
     )
 
@@ -575,17 +596,17 @@ def main():
     ov_skyline = OV_DIR / "ov07c_skyline.png"
     make_caption_overlay(
         ov_skyline,
-        "2,200M ALTITUDE PANORAMA  ·  全景远景天际线",
+        "1,850 M  ·  鹭岛全景",
         "思明 · 湖里 · 集美 · 海沧 · 同安 · 翔安 · 鼓浪屿",
-        "在浏览器一帧之间，俯瞰整座厦利福尼亚",
-        badge_right="HLOD SKYLINE · 28,273 BLDGS",
+        "越过山脊，沿海湾看向城市天际线",
+        badge_right="XIAMEN · SKYLINE",
     )
 
     ov_fast_labels = [
-        ("model-twin-towers-night.jpg", "世茂双子塔 · 鹭岛星夜", "SHIMAO TWIN TOWERS · NIGHT"),
-        ("upgrade-07-baicheng-sunset.jpg", "白城沙滩 · 加州黄金日落", "BAICHENG BEACH · GOLDEN HOUR"),
+        ("v0.3-towers.jpg", "世茂双子塔 · 鹭岛星夜", "SHIMAO TWIN TOWERS · NIGHT"),
+        ("v0.3-baicheng.jpg", "白城沙滩 · 加州黄金日落", "BAICHENG BEACH · GOLDEN HOUR"),
         ("upgrade-12-sky-bikeway.jpg", "云顶空中自行车道", "XIAMEN ELEVATED SKY BIKEWAY"),
-        ("p1_p4_06_interior_4s.jpg", "4S 豪车展厅 · 实景改装车库", "SEAMLESS 4S LUXURY DEALERSHIP"),
+        ("v0.3-showroom.jpg", "GT-X · 旋转展台", "GT-X · SHOWROOM"),
     ]
     fast_ovs = []
     for i, (_, tzh, ten) in enumerate(ov_fast_labels):
@@ -661,8 +682,8 @@ def main():
     s06b = SEG_DIR / "seg06b_code2.mp4"
     d06b = 2.5 * BAR
     if not assemble_only:
-        render_video_seg(find_clip("clip06_4s_showroom_orbit"), ov_code2, d06b + XF, s06b, ov_in=0.35, ov_out_before_end=0.45)
-    plan.append((s06b, d06b, XF, "fadewhite"))
+        render_video_seg(find_clip("clip06_4s_showroom_orbit"), ov_code2, d06b + XF, s06b, ov_in=0.35, ov_out_before_end=0.45, start=d06a)
+    plan.append((s06b, d06b, XF, "fade"))
 
     # Seg 07a: Climax Drop (Bar 21!) — Haicang Suspension Bridge Live Flyby (3 bars = 6.207s)
     s07a = SEG_DIR / "seg07a_bridge.mp4"
@@ -681,11 +702,10 @@ def main():
             render_kenburns_seg(SHOTS / fname, df + XF_FAST, sf, zoom_start=z0, zoom_end=z1, overlay_path=fast_ovs[i], ov_in=0.08)
         plan.append((sf, df, XF_FAST if i < 3 else XF, "fade"))
 
-    # Seg 07c: Grand 2,200m High-Altitude Skyline Panorama (2 bars = 4.138s)
     s07c = SEG_DIR / "seg07c_skyline.mp4"
     d07c = 2.0 * BAR
     if not assemble_only:
-        render_kenburns_seg(SHOTS / "p1_p4_07_highalt_hlod_skyline.jpg", d07c + XF, s07c, zoom_start=1.10, zoom_end=1.00,
+        render_kenburns_seg(SHOTS / "v0.3-skyline.jpg", d07c + XF, s07c, zoom_start=1.10, zoom_end=1.00,
                             overlay_path=ov_skyline, ov_in=0.25)
     plan.append((s07c, d07c, XF, "fade"))
 
@@ -719,7 +739,7 @@ def main():
     fc_parts.append(f"[{audio_idx}:a]atrim=duration={total_dur:.3f},afade=t=out:st={total_dur - 1.5:.3f}:d=1.5[aout]")
     filter_complex = ";".join(fc_parts)
 
-    tmp_mp4 = OUT_DIR / "Xialifornia-Promo-v0.1.tmp.mp4"
+    tmp_mp4 = OUT_DIR / f"Xialifornia-Promo-v{VERSION}.tmp.mp4"
     run_ff([
         *inputs,
         "-filter_complex", filter_complex,
@@ -736,9 +756,9 @@ def main():
     sz_mb = OUT_MP4.stat().st_size / 1048576
     print(f"DONE! Created promo video: {OUT_MP4} ({sz_mb:.2f} MB, {total_dur:.2f}s, 1920x1080 @ {FPS}fps)")
 
-    if "--lite" in sys.argv:
-        lite_mp4 = OUT_DIR / "Xialifornia-Promo-v0.1-lite.mp4"
-        lite_tmp = OUT_DIR / "Xialifornia-Promo-v0.1-lite.tmp.mp4"
+    if ARGS.lite:
+        lite_mp4 = OUT_DIR / f"Xialifornia-Promo-v{VERSION}-lite.mp4"
+        lite_tmp = OUT_DIR / f"Xialifornia-Promo-v{VERSION}-lite.tmp.mp4"
         run_ff([
             "-i", str(OUT_MP4),
             "-vf", "scale=1280:720:flags=lanczos",

@@ -1,6 +1,25 @@
 // 次世代模块化后处理管线：半分辨率深度驱动 GTAO + 深度感知双边合成 + 合并 HDR ACESFilmic 电影调色 / CAS 锐化 / FXAA 抗锯齿。
 import * as THREE from "three";
 import { Pass, FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+
+export class BloomPass extends UnrealBloomPass {
+  constructor() {
+    super(new THREE.Vector2(4, 4), 0.18, 0.34, 1.12);
+    for (const target of [this.renderTargetBright, ...this.renderTargetsHorizontal, ...this.renderTargetsVertical]) {
+      target.depthBuffer = false;
+    }
+  }
+
+  override setSize(width: number, height: number) {
+    super.setSize(Math.max(1, width), Math.max(1, height));
+  }
+
+  override dispose() {
+    this.materialHighPassFilter.dispose();
+    super.dispose();
+  }
+}
 
 const FULLSCREEN_V = /* glsl */ `
 varying vec2 vUv;
@@ -35,6 +54,12 @@ float ign(vec2 p) {
   return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
 
+vec2 encodeDepth(float z) {
+  float scaled = clamp(z / 256.0, 0.0, 1.0);
+  float coarse = floor(scaled * 255.0) / 255.0;
+  return vec2(coarse, (scaled - coarse) * 255.0);
+}
+
 void main() {
   float d0 = texture2D(tDepth, vUv).r;
   if (d0 >= 0.99992) {
@@ -44,7 +69,7 @@ void main() {
   float z0 = linearDepth(d0);
   float distFade = 1.0 - smoothstep(75.0, 230.0, z0);
   if (distFade <= 0.001) {
-    gl_FragColor = vec4(1.0, min(z0 / 256.0, 1.0), 0.0, 1.0);
+    gl_FragColor = vec4(1.0, encodeDepth(z0), 1.0);
     return;
   }
   vec3 P = viewPosAt(vUv, z0);
@@ -78,11 +103,11 @@ void main() {
     float len = length(V);
     if (len < 1e-4) continue;
     float ndv = dot(N, V / len) - 0.14;
-    float rangeW = smoothstep(worldR * 1.9, worldR * 0.25, len);
+    float rangeW = 1.0 - smoothstep(worldR * 0.25, worldR * 1.9, len);
     occ += max(ndv, 0.0) * rangeW;
   }
   float ao = clamp(1.0 - (occ / SAMPLES) * uStrength * distFade * 1.58, 0.42, 1.0);
-  gl_FragColor = vec4(ao, min(z0 / 256.0, 1.0), 0.0, 1.0);
+  gl_FragColor = vec4(ao, encodeDepth(z0), 1.0);
 }`;
 
 const GTAO_COMP_F = /* glsl */ `
@@ -100,24 +125,26 @@ float linearDepth(float d) {
   return (2.0 * uNear * uFar) / max(uFar + uNear - z * (uFar - uNear), 1e-4);
 }
 
+vec2 aoSample(vec2 uv, float z, float tolerance, float spatialWeight) {
+  vec3 data = texture2D(tAo, uv).rgb;
+  float sampleDepth = (data.g + data.b / 255.0) * 256.0;
+  float weight = spatialWeight * (1.0 - smoothstep(tolerance * 0.24, tolerance, abs(sampleDepth - z)));
+  return vec2((1.0 - data.r) * weight, weight);
+}
+
 void main() {
   vec4 base = texture2D(tDiffuse, vUv);
-  float d0 = texture2D(tDepth, vUv).r;
-  if (d0 >= 0.99992) { gl_FragColor = base; return; }
-  float z0 = min(linearDepth(d0) / 256.0, 1.0);
-  // 5-tap 深度感知双边上采样：平滑消除半分辨率抖动，同时严守建筑/载具轮廓零光晕
-  vec2 o = uHalfInvRes;
-  vec2 s0 = texture2D(tAo, vUv).rg;
-  vec2 s1 = texture2D(tAo, vUv + vec2( o.x,  0.0)).rg;
-  vec2 s2 = texture2D(tAo, vUv + vec2(-o.x,  0.0)).rg;
-  vec2 s3 = texture2D(tAo, vUv + vec2( 0.0,  o.y)).rg;
-  vec2 s4 = texture2D(tAo, vUv + vec2( 0.0, -o.y)).rg;
-  float w0 = exp(-abs(s0.y - z0) * 110.0) * 1.5;
-  float w1 = exp(-abs(s1.y - z0) * 110.0);
-  float w2 = exp(-abs(s2.y - z0) * 110.0);
-  float w3 = exp(-abs(s3.y - z0) * 110.0);
-  float w4 = exp(-abs(s4.y - z0) * 110.0);
-  float ao = (s0.x * w0 + s1.x * w1 + s2.x * w2 + s3.x * w3 + s4.x * w4) / max(w0 + w1 + w2 + w3 + w4, 1e-4);
+  float z0 = linearDepth(texture2D(tDepth, vUv).r);
+  if (z0 >= 230.0) { gl_FragColor = base; return; }
+  vec2 pixel = vUv / uHalfInvRes - 0.5;
+  vec2 uv = (floor(pixel) + 0.5) * uHalfInvRes;
+  vec2 fraction = fract(pixel);
+  float tolerance = 0.35 + z0 * 0.018;
+  vec2 sum = aoSample(uv, z0, tolerance, (1.0 - fraction.x) * (1.0 - fraction.y));
+  sum += aoSample(uv + vec2(uHalfInvRes.x, 0.0), z0, tolerance, fraction.x * (1.0 - fraction.y));
+  sum += aoSample(uv + vec2(0.0, uHalfInvRes.y), z0, tolerance, (1.0 - fraction.x) * fraction.y);
+  sum += aoSample(uv + uHalfInvRes, z0, tolerance, fraction.x * fraction.y);
+  float ao = 1.0 - sum.x / max(sum.y, 0.35);
   vec3 tinted = mix(base.rgb * vec3(0.86, 0.91, 1.0), base.rgb, ao);
   gl_FragColor = vec4(tinted * mix(0.87, 1.0, ao), base.a);
 }`;
@@ -230,8 +257,8 @@ export class GTAOPass extends Pass {
     super();
     this.needsSwap = true;
     this.aoRT = new THREE.WebGLRenderTarget(640, 360, {
-      minFilter: THREE.LinearFilter,
-      magFilter: THREE.LinearFilter,
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
       depthBuffer: false,
       stencilBuffer: false,
     });

@@ -1,8 +1,10 @@
 // 地标与观景：57 个代表性地标的名牌与到访打卡、10 个日出日落观景点、附近 POI 浮动名牌、近岸帆船。
 // 位置全部来自 data 管线（OSM / 近似定位已在 note 中注明），此处不新增任何坐标。
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Game } from "../game/Game";
 import { DISTRICT_NAMES } from "../game/config";
+import { env } from "../game/env";
 import { Batch, cut, DynLabel, MAT } from "../game/kit";
 import { fmtTime, store } from "../game/store";
 import { box, label, M } from "../characters/models";
@@ -37,7 +39,65 @@ interface SignEntry {
 interface SpotNode {
   grp: THREE.Group; pav: THREE.Group; x: number; z: number;
   name: string; az: number;
-  board: THREE.Mesh | null; glbState: "idle" | "loading" | "ready";
+  board: THREE.Group | null; glbState: "idle" | "loading" | "ready";
+}
+
+function coastalPanel(name: string, az: number) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512; canvas.height = 192;
+  const ctx = canvas.getContext("2d")!;
+  const enamel = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  enamel.addColorStop(0, "#164451"); enamel.addColorStop(1, "#092536");
+  ctx.fillStyle = enamel; ctx.fillRect(0, 0, 512, 192);
+  ctx.fillStyle = "#11666b"; ctx.fillRect(0, 0, 120, 192);
+  ctx.fillStyle = "#ffc16a"; ctx.fillRect(118, 0, 4, 192);
+  ctx.beginPath(); ctx.arc(59, 69, 32, Math.PI, 2 * Math.PI); ctx.fill();
+  ctx.strokeStyle = "#e2fff6"; ctx.lineWidth = 6; ctx.lineCap = "round";
+  for (const row of [82, 99]) {
+    ctx.beginPath(); ctx.moveTo(20, row);
+    ctx.bezierCurveTo(46, row - 13, 72, row + 13, 98, row); ctx.stroke();
+  }
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  const line = (text: string, center: number, row: number, width: number, size: number, color: string) => {
+    const font = (px: number) => `700 ${px}px "Microsoft YaHei","PingFang SC",sans-serif`;
+    ctx.font = font(size);
+    const measured = ctx.measureText(text).width;
+    if (measured > width) ctx.font = font(Math.floor(size * width / measured));
+    ctx.fillStyle = color; ctx.fillText(text, center, row, width);
+  };
+  line("观景点", 59, 146, 100, 32, "#ffffff");
+  line(name, 317, 64, 350, 80, "#fffaf0");
+  line(`日出 / 日落 · 向海 ${Math.round(az)}°`, 317, 147, 350, 34, "#ffda92");
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4;
+  return map;
+}
+
+function coastalSign(spot: SpotNode, world: Game["world"]) {
+  const board = new THREE.Group();
+  board.position.set(7.8, 0, 3.5); board.rotation.y = -0.82;
+  board.updateMatrix();
+  const legs = [-1.5, 1.5].map(offset => {
+    const foot = spot.grp.localToWorld(new THREE.Vector3(offset, 0, 0).applyMatrix4(board.matrix));
+    return { offset, base: world.heightAt(foot.x, foot.z) - foot.y };
+  });
+  const center = Math.max(legs[0].base, legs[1].base) + 1.94;
+  const frame = new Batch();
+  frame.box(0x18343c, 3.96, 1.56, 0.14, 0, center, 0)
+    .box(0xb67743, 4.06, 0.08, 0.26, 0, center + 0.82, 0)
+    .box(0xe2ae68, 3.98, 0.045, 0.18, 0, center - 0.79, 0);
+  for (const { offset, base } of legs) {
+    const length = center - 0.78 - base;
+    frame.box(0x476067, 0.14, length, 0.14, offset, base + length / 2, 0)
+      .box(0x283e46, 0.24, 0.16, 0.22, offset, base + 0.2, 0)
+      .box(0xb7afa0, 0.4, 0.46, 0.42, offset, base - 0.1, 0)
+      .box(0xb67743, 0.34, 0.1, 0.2, offset, center - 0.86, 0);
+  }
+  const front = new THREE.PlaneGeometry(3.84, 1.44).translate(0, center, 0.085);
+  const faces = mergeGeometries([front, front.clone().rotateY(Math.PI)]);
+  board.add(new THREE.Mesh(frame.geometry(), MAT.solid()),
+    new THREE.Mesh(faces, new THREE.MeshBasicMaterial({ map: coastalPanel(spot.name, spot.az) })));
+  return board;
 }
 
 export class Landmarks {
@@ -73,7 +133,7 @@ export class Landmarks {
       const y = Math.max(w.surfaceAt(sp.x, sp.z, 200), 1), grp = new THREE.Group(), a = (sp.seawardAzimuth * Math.PI) / 180; grp.position.set(sp.x + Math.sin(a) * 6, y, sp.z - Math.cos(a) * 6); grp.rotation.y = Math.atan2(Math.sin(a), -Math.cos(a)) + Math.PI;
       grp.visible = false;
       const pav = new THREE.Group(); pav.rotation.y = Math.PI;
-      grp.add(pav, box(0.12, 1.9, 0.12, pole, 4.8, 0.95, 0)); root.add(grp);
+      grp.add(pav); root.add(grp);
       this.spotNodes.push({ grp, pav, x: grp.position.x, z: grp.position.z, name: sp.name, az: sp.seawardAzimuth, board: null, glbState: "idle" });
       g.addInteract({ id: "spot:" + sp.key, pos: new THREE.Vector3(grp.position.x, y, grp.position.z), r: 22, key: "KeyE", prompt: () => { const i = this.spotInfo(sp.key)!; return `E 观景 · ${sp.name}：今日日落 ${fmtTime(i.sunset)}，方位 ${Math.round(i.azSet)}°（${i.setOverSea ? "落向海面一侧" : "落向陆地一侧"}）`; }, act: () => this.watch(sp.key) });
     }
@@ -191,7 +251,7 @@ export class Landmarks {
     const g = this.g, cam = g.camera.position, p = g.player.pos; this.t -= dt;
     for (const s of this.signs) if (s.grp.visible) { s.grp.rotation.y = Math.atan2(cam.x - s.x, cam.z - s.z); s.gem.rotation.y += dt * 1.5; }
     for (const d of this.pool) if (d.mesh.visible) d.mesh.quaternion.copy(g.camera.quaternion);
-    const day = g.weather.hour > 5.8 && g.weather.hour < 19.3 && !g.weather.ferrySuspended, tm = performance.now() / 1000; let n = 0;
+    const day = g.weather.hour > 5.8 && g.weather.hour < 19.3 && !g.weather.ferrySuspended, tm = env.uTime.value; let n = 0;
     if (day) for (const b of this.boatPos) { if (Math.hypot(b[0] - cam.x, b[1] - cam.z) > 6000) continue; const x = b[0] + Math.cos(tm * 0.02 * b[3] + b[2]) * 60, z = b[1] + Math.sin(tm * 0.02 * b[3] + b[2]) * 60; this.e.set(Math.sin(tm * 0.9 + b[2]) * 0.05, -(tm * 0.02 * b[3] + b[2]), Math.sin(tm * 0.7 + b[2]) * 0.1 + 0.12); this.q.setFromEuler(this.e); this.v.set(x, 0.7 + Math.sin(tm * 0.8 + b[2]) * 0.2 * (1 + g.weather.cur.wave), z); this.m4.compose(this.v, this.q, this.s); this.boats.setMatrixAt(n++, this.m4); }
     this.boats.count = n; this.boats.instanceMatrix.needsUpdate = true;
     if (this.t > 0) return; this.t = 0.7;
@@ -218,12 +278,16 @@ export class Landmarks {
       const sd = Math.hypot(sp.x - cam.x, sp.z - cam.z);
       const show = cam.y < 600 && sd < 1100;
       sp.grp.visible = show;
+      const boardDistanceSq = cam.distanceToSquared(sp.grp.position);
+      if (show && !sp.board && boardDistanceSq < 160 ** 2) {
+        sp.board = coastalSign(sp, g.world);
+        sp.grp.add(sp.board);
+      } else if (sp.board && boardDistanceSq > 220 ** 2) {
+        sp.grp.remove(sp.board);
+        disposeObject3D(sp.board);
+        sp.board = null;
+      }
       if (show) {
-        if (!sp.board) {
-          const lb = label(`观景点 · ${sp.name}`, 3.2, 0.95, { bg: "#b4531c", sub: `日出 / 日落 · 向海方位 ${Math.round(sp.az)}°` });
-          lb.position.set(4.8, 2.15, 0); (lb.material as THREE.Material).side = THREE.DoubleSide;
-          sp.grp.add(lb); sp.board = lb;
-        }
         if (sp.glbState === "idle") {
           sp.glbState = "loading";
           sp.pav.add(box(4.5, 0.25, 3, M(0x8b6a48), 0, 0.12, 0));
@@ -232,12 +296,6 @@ export class Landmarks {
           });
         }
       } else if (sd > 1900) {
-        if (sp.board) {
-          sp.grp.remove(sp.board);
-          const mt = sp.board.material as THREE.MeshBasicMaterial;
-          mt.map?.dispose(); mt.dispose();
-          sp.board = null;
-        }
         if (sp.glbState === "ready") {
           while (sp.pav.children.length) {
             const ch = sp.pav.children[0]; sp.pav.remove(ch); disposeObject3D(ch, false);

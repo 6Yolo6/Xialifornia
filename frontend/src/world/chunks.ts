@@ -4,7 +4,9 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { CONFIG, QualityPreset } from "../game/config";
 import { HERO_REPLACE_ZONES } from "../city/assets";
 import { makeMaterials } from "../city/materials";
+import { palmFrond } from "../city/frond";
 import { WorldData } from "./WorldData";
+import { plantTrees, TreeBatch } from "./treeBatches";
 
 const OX = -24576, OZ = -45056, CH = 2048;
 
@@ -48,22 +50,9 @@ export function treeGeometries() {
   let frondIdx = 0;
   for (const [count, len, lift, droop, phase] of layers) {
     for (let i = 0; i < count; i++) {
-      const f = new THREE.PlaneGeometry(1.48, len, 2, 4); f.translate(0, len * 0.5, 0);
-      const fp = f.attributes.position;
-      for (let k = 0; k < fp.count; k++) {
-        const t = fp.getY(k) / len;
-        const edge = Math.abs(fp.getX(k)) > 0.05;
-        // 羽状锯齿包络：让海风椰叶边缘呈现自然分瓣层次
-        const serrate = edge ? (0.72 + 0.34 * Math.abs(Math.sin(t * Math.PI * 8.0))) : 1.0;
-        const widthEnv = Math.sin(Math.pow(t, 0.66) * Math.PI) * serrate;
-        const vFold = edge ? -0.26 * widthEnv : 0.06;
-        const yArc = lift * Math.sin(t * Math.PI * 0.58) - droop * Math.pow(t, 2.15) * 2.65 + vFold;
-        const zReach = t * len * (0.94 - 0.08 * t);
-        fp.setXYZ(k, fp.getX(k) * widthEnv, yArc, zReach);
-      }
+      const f = palmFrond(len * (0.95 + 0.05 * Math.cos(i * 7)), 0.66, lift, droop * 2.65);
       f.rotateY((i / count) * Math.PI * 2 + phase);
       f.translate(0.62, trunkH + 0.92, 0);
-      f.computeVertexNormals();
       const col = frondIdx++ % 3 === 0 ? 0x356d26 : frondIdx % 2 ? 0x48882e : 0x589d38;
       parts.push(paint(f, col, (_y, x, z) => 0.55 + Math.hypot(x - 0.62, z) * 0.16));
     }
@@ -203,9 +192,8 @@ export function treeGeometries() {
   return { palm, broad, forest, phoenix, palmFar, broadFar, forestFar, phoenixFar, lamp };
 }
 
-interface TreeSlot { mesh: THREE.InstancedMesh; kind: number }
-interface Chunk { ck: number; lod: "near" | "far"; group: THREE.Group; state: "loading" | "ready"; casters?: THREE.Object3D[]; lampMesh?: THREE.Object3D; treeSlots?: TreeSlot[]; treeLod?: number }
-interface HlodSector { mesh: THREE.InstancedMesh; indices: number[] }
+interface Chunk { ck: number; id: number; lod: "near" | "far"; group: THREE.Group; state: "loading" | "ready"; buildings?: THREE.Mesh[]; lampMesh?: THREE.Object3D; trees?: TreeBatch[] }
+interface HlodSector { mesh: THREE.InstancedMesh; ranges: { ck: number; bit: number; start: number; end: number }[]; mask: number }
 
 export class Chunks {
   group = new THREE.Group(); mats = makeMaterials(); geos = treeGeometries();
@@ -225,13 +213,23 @@ export class Chunks {
     w.postMessage({ type: "init", base: CONFIG.dataBase, version: world.version, cacheDb: CONFIG.cacheDb, trees: world.city.trees, treeRows: world.city.treeRows, replaceZones: HERO_REPLACE_ZONES });
     this.workers.push(w); this.busy.push(1);
   }
-  setQuality(q: QualityPreset) { this.q = q; this.lastKey = ""; }
+  setQuality(q: QualityPreset) {
+    if (q.treeDensity !== this.q.treeDensity) {
+      for (const [key, chunk] of this.chunks) {
+        if (chunk.lod !== "near") continue;
+        this.dispose(chunk);
+        this.chunks.delete(key);
+      }
+    }
+    this.q = q;
+    this.lastKey = "";
+  }
   get ready() { return this.readyCount >= 1; }
   nearReady(x: number, z: number) { const c = this.chunks.get(`n${this.ckOf(x, z)}`); return !!c && c.state === "ready"; }
   private ckOf(x: number, z: number) { return Math.floor((z - OZ) / CH) * 30 + Math.floor((x - OX) / CH); }
 
   update(cam: THREE.Vector3, px: number, pz: number) {
-    (this.mats.glow.uniforms.uPx.value as number) = 1; this.mats.glow.uniforms.uPx.value = window.innerHeight;
+    this.mats.glow.uniforms.uPx.value = window.innerHeight;
     const key = `${Math.floor(px / 256)},${Math.floor(pz / 256)}`;
     if (key !== this.lastKey) {
       this.lastKey = key;
@@ -241,12 +239,14 @@ export class Chunks {
         const cx = ccx + dx, cz = ccz + dz; if (cx < 0 || cz < 0 || cx >= 30 || cz >= 30) continue;
         const mx = Math.max(OX + cx * CH, Math.min(px, OX + (cx + 1) * CH)), mz = Math.max(OZ + cz * CH, Math.min(pz, OZ + (cz + 1) * CH)), d = Math.hypot(mx - px, mz - pz), ck = cz * 30 + cx;
         if (d < this.q.nearRadius) want.set(`n${ck}`, { ck, lod: "near", d });
-        if (d < this.q.farRadius) want.set(`f${ck}`, { ck, lod: "far", d: d + 1500 });
+        if (d < this.q.farRadius && d > this.q.nearRadius - 500) want.set(`f${ck}`, { ck, lod: "far", d: d + 1500 });
       }
       for (const [k, c] of this.chunks) {
         if (want.has(k)) continue;
         const cx = c.ck % 30, cz = (c.ck / 30) | 0, mx = Math.max(OX + cx * CH, Math.min(px, OX + (cx + 1) * CH)), mz = Math.max(OZ + cz * CH, Math.min(pz, OZ + (cz + 1) * CH));
-        if (Math.hypot(mx - px, mz - pz) > (c.lod === "near" ? this.q.nearRadius : this.q.farRadius) * 1.12 + 120) { this.dispose(c); this.chunks.delete(k); }
+        const distance = Math.hypot(mx - px, mz - pz);
+        const covered = c.lod === "far" && distance < this.q.nearRadius - 750 && this.chunks.get(`n${c.ck}`)?.state === "ready";
+        if (covered || distance > (c.lod === "near" ? this.q.nearRadius : this.q.farRadius) * 1.12 + 120) { this.dispose(c); this.chunks.delete(k); }
       }
       this.queue = [...want.entries()].filter(([k]) => !this.chunks.has(k)).map(([, v]) => v).sort((a, b) => a.d - b.d);
     }
@@ -254,15 +254,15 @@ export class Chunks {
       while (this.busy[i] < 3 && this.queue.length) {
         const job = this.queue.shift()!, k = (job.lod === "near" ? "n" : "f") + job.ck;
         if (this.chunks.has(k)) continue;
-        this.chunks.set(k, { ck: job.ck, lod: job.lod, group: new THREE.Group(), state: "loading" });
+        const id = ++this.reqId;
+        this.chunks.set(k, { ck: job.ck, id, lod: job.lod, group: new THREE.Group(), state: "loading" });
         this.busy[i]++;
-        this.workers[i].postMessage({ type: "build", id: ++this.reqId, ck: job.ck, lod: job.lod, opt: { treeDensity: this.q.treeDensity, forest: true } });
+        this.workers[i].postMessage({ type: "build", id, ck: job.ck, lod: job.lod, opt: { treeDensity: this.q.treeDensity, forest: true } });
       }
     }
     // 近景就绪的分块隐藏其远景低模，避免重复绘制
     let near = 0, far = 0;
     const shMaxBld = this.q.shadows && cam.y < 420 ? this.q.shadowRadius * 1.85 + 20 : -1;
-    const shMaxTree = this.q.shadows && cam.y < 140 ? Math.min(60, this.q.shadowRadius * 0.5) : -1;
     for (const [k, c] of this.chunks) {
       if (c.state !== "ready") continue;
       if (c.lod === "far") { const n = this.chunks.get(`n${c.ck}`); c.group.visible = !(n && n.state === "ready"); far++; }
@@ -272,25 +272,9 @@ export class Chunks {
         const mx = Math.max(OX + cx * CH, Math.min(cam.x, OX + (cx + 1) * CH)), mz = Math.max(OZ + cz * CH, Math.min(cam.z, OZ + (cz + 1) * CH));
         const cd = Math.hypot(mx - cam.x, mz - cam.z);
         if (c.lampMesh) c.lampMesh.visible = cd < 950;
-        // 2 级植被 LOD 切换：< 300 m 用精细椰叶/榕树/凤凰木，>= 300 m 无缝换轻量化远景冠体
-        if (c.treeSlots && c.treeSlots.length) {
-          const wantLod = cd < 300 ? 0 : 1;
-          if (c.treeLod !== wantLod) {
-            c.treeLod = wantLod;
-            const src = wantLod === 0 ? this.nearTreeGeos : this.farTreeGeos;
-            for (let t = 0; t < c.treeSlots.length; t++) c.treeSlots[t].mesh.geometry = src[c.treeSlots[t].kind];
-          }
-        }
-        if (c.casters) {
-          const castBld = shMaxBld > 0 && cd <= shMaxBld;
-          const castTree = shMaxTree > 0 && cd <= shMaxTree;
-          const stateKey = (castBld ? 2 : 0) | (castTree ? 1 : 0);
-          if (c.group.userData._sh !== stateKey) {
-            c.group.userData._sh = stateKey;
-            for (let i = 0; i < c.casters.length; i++) {
-              c.casters[i].castShadow = i === 0 ? castBld : castTree;
-            }
-          }
+        if (c.trees) for (const batch of c.trees) batch.update(cam, this.q.shadows);
+        if (c.buildings) for (const building of c.buildings) {
+          building.castShadow = shMaxBld > 0 && building.geometry.boundingBox!.distanceToPoint(cam) <= shMaxBld;
         }
       }
     }
@@ -311,30 +295,35 @@ export class Chunks {
     if (!this.hlodSectors.length || !this.hlodData) return;
     const d = this.hlodData;
     let shown = 0;
-    for (let s = 0; s < this.hlodSectors.length; s++) {
-      const sec = this.hlodSectors[s], mesh = sec.mesh, idxs = sec.indices;
-      let k = 0;
-      for (let j = 0; j < idxs.length; j++) {
-        const o = idxs[j] * 11, ck = d[o + 7] | 0;
-        const n = this.chunks.get(`n${ck}`), f = this.chunks.get(`f${ck}`);
-        if ((n && n.state === "ready") || (f && f.state === "ready")) continue;
-        const h = d[o + 4];
-        this.hlodTmpP.set(d[o], d[o + 1] + h * 0.5, d[o + 2]);
-        this.hlodTmpQ.setFromAxisAngle(this.hlodUp, d[o + 6]);
-        this.hlodTmpS.set(d[o + 3], h, d[o + 5]);
-        this.hlodTmpM.compose(this.hlodTmpP, this.hlodTmpQ, this.hlodTmpS);
-        mesh.setMatrixAt(k, this.hlodTmpM);
-        this.hlodCol.setRGB(d[o + 8], d[o + 9], d[o + 10]);
-        mesh.setColorAt(k, this.hlodCol);
-        k++;
+    for (const sector of this.hlodSectors) {
+      const { ranges, mesh } = sector;
+      let mask = 0;
+      for (const { ck, bit } of ranges) {
+        if (this.chunks.get(`n${ck}`)?.state !== "ready" && this.chunks.get(`f${ck}`)?.state !== "ready") mask |= bit;
       }
-      mesh.count = k;
-      mesh.visible = k > 0;
-      if (k > 0) {
-        mesh.instanceMatrix.needsUpdate = true;
-        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      if (mask !== sector.mask) {
+        sector.mask = mask;
+        mesh.count = 0;
+        for (const { bit, start, end } of ranges) {
+          if (!(mask & bit)) continue;
+          for (let offset = start; offset < end; offset += 11) {
+            const height = d[offset + 4];
+            this.hlodTmpP.set(d[offset], d[offset + 1] + height * 0.5, d[offset + 2]);
+            this.hlodTmpQ.setFromAxisAngle(this.hlodUp, d[offset + 6]);
+            this.hlodTmpS.set(d[offset + 3], height, d[offset + 5]);
+            this.hlodTmpM.compose(this.hlodTmpP, this.hlodTmpQ, this.hlodTmpS);
+            mesh.setMatrixAt(mesh.count, this.hlodTmpM);
+            this.hlodCol.setRGB(d[offset + 8], d[offset + 9], d[offset + 10]);
+            mesh.setColorAt(mesh.count++, this.hlodCol);
+          }
+        }
+        mesh.visible = mesh.count > 0;
+        if (mesh.visible) {
+          mesh.instanceMatrix.needsUpdate = true;
+          mesh.instanceColor!.needsUpdate = true;
+        }
       }
-      shown += k;
+      shown += mesh.count;
     }
     this.stats.hlod = shown;
   }
@@ -348,33 +337,25 @@ export class Chunks {
     if (m.type === "skyline") {
       const d: Float32Array = m.data, count = d.length / 11;
       if (count > 0) {
-        // 按 4x4 空间扇区拆分天际线 HLOD，每个扇区带精确包围球并开启硬件视锥剔除 + 紧凑 count（消除背后与被遮盖塔楼顶点开销）
-        const buckets: number[][] = Array.from({ length: 16 }, () => []);
-        const bounds = Array.from({ length: 16 }, () => [1e9, -1e9, 1e9, -1e9, 1e9, -1e9]);
-        for (let i = 0; i < count; i++) {
-          const o = i * 11;
-          const sx = Math.max(0, Math.min(3, Math.floor(((d[o] - OX) / 61440) * 4)));
-          const sz = Math.max(0, Math.min(3, Math.floor(((d[o + 2] - OZ) / 61440) * 4)));
-          const si = sz * 4 + sx;
-          buckets[si].push(i);
-          const b = bounds[si];
-          const x = d[o], y0 = d[o + 1], z = d[o + 2], h = d[o + 4];
-          if (x < b[0]) b[0] = x; if (x > b[1]) b[1] = x;
-          if (y0 < b[2]) b[2] = y0; if (y0 + h > b[3]) b[3] = y0 + h;
-          if (z < b[4]) b[4] = z; if (z > b[5]) b[5] = z;
+        const buckets = Array.from({ length: 100 }, () => ({ ranges: [] as HlodSector["ranges"], bounds: new THREE.Box3(), size: 0 }));
+        const corner = new THREE.Vector3();
+        for (let offset = 0; offset < d.length; offset += 11) {
+          const ck = d[offset + 7];
+          const bucket = buckets[Math.floor(ck / 90) * 10 + Math.floor((ck % 30) / 3)];
+          const last = bucket.ranges[bucket.ranges.length - 1];
+          if (last?.ck === ck) last.end = offset + 11;
+          else bucket.ranges.push({ ck, bit: 1 << bucket.ranges.length, start: offset, end: offset + 11 });
+          const radius = Math.hypot(d[offset + 3], d[offset + 5]) * 0.5;
+          bucket.bounds.expandByPoint(corner.set(d[offset] - radius, d[offset + 1], d[offset + 2] - radius));
+          bucket.bounds.expandByPoint(corner.set(d[offset] + radius, d[offset + 1] + d[offset + 4], d[offset + 2] + radius));
+          bucket.size++;
         }
-        this.hlodSectors = [];
-        for (let si = 0; si < 16; si++) {
-          const idxs = buckets[si];
-          if (!idxs.length) continue;
-          const mesh = new THREE.InstancedMesh(this.hlodBoxGeo, this.mats.hlod, idxs.length);
-          const b = bounds[si];
-          const cx = (b[0] + b[1]) * 0.5, cy = (b[2] + b[3]) * 0.5, cz = (b[4] + b[5]) * 0.5;
-          const rad = Math.hypot(b[1] - b[0], b[3] - b[2], b[5] - b[4]) * 0.5 + 80;
-          mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, cy, cz), rad);
-          mesh.frustumCulled = true; mesh.castShadow = false; mesh.receiveShadow = false;
+        for (const { ranges, bounds, size } of buckets) {
+          if (!size) continue;
+          const mesh = new THREE.InstancedMesh(this.hlodBoxGeo, this.mats.hlod, size);
+          mesh.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere());
           mesh.count = 0;
-          this.hlodSectors.push({ mesh, indices: idxs });
+          this.hlodSectors.push({ mesh, ranges, mask: -1 });
           this.group.add(mesh);
         }
         this.hlodData = d; this.hlodDirty = true;
@@ -383,35 +364,44 @@ export class Chunks {
     }
     this.busy[wi] = Math.max(0, this.busy[wi] - 1);
     const key = (m.lod === "near" ? "n" : "f") + m.ck, c = this.chunks.get(key);
-    if (!c) return;
+    if (!c || m.id !== c.id) return;
     if (m.type === "error") { console.error("chunk build failed", m.ck, m.error); c.state = "ready"; return; }
     this.stats.lastBuildMs = m.ms;
     const cx = m.ck % 30, cz = (m.ck / 30) | 0, center = new THREE.Vector3(OX + (cx + 0.5) * CH, 60, OZ + (cz + 0.5) * CH);
     const mk = (d: any, mat: THREE.Material, attrs: [string, number][]) => {
       if (!d.index.length) return null;
       const g = new THREE.BufferGeometry();
-      for (const [n, sz] of attrs) g.setAttribute(n, new THREE.BufferAttribute(d[n], sz));
-      g.setIndex(new THREE.BufferAttribute(d.index, 1)); g.computeBoundingSphere();
+      for (const [n, sz] of attrs) g.setAttribute(n, new THREE.BufferAttribute(d[n], sz, n === "normal" || n === "color"));
+      g.setIndex(new THREE.BufferAttribute(d.index, 1));
+      if (d.blocks) {
+        c.buildings = [];
+        for (const block of d.blocks) {
+          const section = new THREE.BufferGeometry();
+          for (const [name] of attrs) section.setAttribute(name, g.getAttribute(name));
+          section.setIndex(g.index);
+          section.setDrawRange(block.start, block.count);
+          section.boundingBox = new THREE.Box3(new THREE.Vector3(block.minX, block.minY, block.minZ), new THREE.Vector3(block.maxX, block.maxY, block.maxZ));
+          section.boundingSphere = section.boundingBox.getBoundingSphere(new THREE.Sphere());
+          const mesh = new THREE.Mesh(section, mat);
+          c.buildings.push(mesh);
+          c.group.add(mesh);
+        }
+        return null;
+      }
+      g.computeBoundingSphere();
       const mesh = new THREE.Mesh(g, mat); c.group.add(mesh); return mesh;
     };
     const bm = mk(m.bld, this.mats.bld, [["position", 3], ["normal", 3], ["color", 3], ["fac", 3]]);
-    const casters: THREE.Object3D[] = [];
-    if (bm && m.lod === "near") { bm.castShadow = false; casters.push(bm); }
+    if (bm && m.lod === "near") {
+      bm.geometry.computeBoundingBox();
+      c.buildings = [bm];
+    }
     if (m.lod === "near") {
       const r = mk(m.road, this.mats.road, [["position", 3], ["uv", 2], ["attr", 3]]); if (r) r.renderOrder = 1;
-      const t: Float32Array = m.trees, counts = [0, 0, 0, 0];
-      for (let i = 0; i < t.length; i += 6) counts[t[i + 5]]++;
-      const gs = this.nearTreeGeos, im = counts.map((n, k) => (n ? new THREE.InstancedMesh(gs[k], this.mats.tree, n) : null)), idx = [0, 0, 0, 0];
-      const mat = new THREE.Matrix4(), qt = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), sc = new THREE.Vector3(), ps = new THREE.Vector3();
-      for (let i = 0; i < t.length; i += 6) { const k = t[i + 5]; qt.setFromAxisAngle(up, t[i + 4]); sc.setScalar(t[i + 3]); ps.set(t[i], t[i + 1], t[i + 2]); mat.compose(ps, qt, sc); im[k]!.setMatrixAt(idx[k]++, mat); }
-      const treeSlots: TreeSlot[] = [];
-      for (let k = 0; k < im.length; k++) {
-        const o = im[k];
-        if (o) { o.boundingSphere = new THREE.Sphere(center, 1700); o.frustumCulled = true; o.castShadow = false; casters.push(o); treeSlots.push({ mesh: o, kind: k }); c.group.add(o); }
-      }
-      c.treeSlots = treeSlots; c.treeLod = 0;
+      c.trees = plantTrees(m.trees, this.nearTreeGeos, this.farTreeGeos, this.mats.tree, c.group);
       const l: Float32Array = m.lamps, nl = l.length / 5;
       if (nl) {
+        const mat = new THREE.Matrix4(), qt = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), sc = new THREE.Vector3(), ps = new THREE.Vector3();
         const lm = new THREE.InstancedMesh(this.geos.lamp, this.mats.tree, nl), gp = new Float32Array(nl * 3), gc = new Float32Array(nl * 3);
         for (let i = 0; i < nl; i++) {
           qt.setFromAxisAngle(up, Math.atan2(l[i * 5 + 3], l[i * 5 + 4])); sc.setScalar(1); ps.set(l[i * 5], l[i * 5 + 1], l[i * 5 + 2]); mat.compose(ps, qt, sc); lm.setMatrixAt(i, mat);
@@ -421,7 +411,6 @@ export class Chunks {
         const pg = new THREE.BufferGeometry(); pg.setAttribute("position", new THREE.BufferAttribute(gp, 3)); pg.setAttribute("gcol", new THREE.BufferAttribute(gc, 3)); pg.boundingSphere = new THREE.Sphere(center, 1700);
         const pts = new THREE.Points(pg, this.mats.glow); pts.renderOrder = 8; c.group.add(pts);
       }
-      c.casters = casters;
     }
     c.state = "ready"; this.group.add(c.group); this.hlodDirty = true;
   }

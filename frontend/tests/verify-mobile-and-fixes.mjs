@@ -6,7 +6,7 @@ import path from "node:path";
 
 const CHROME = process.env.CHROME_PATH || "C:/Program Files/Google/Chrome/Application/chrome.exe";
 let URL_BASE = "http://127.0.0.1:4179/";
-const SHOTS = path.resolve("../docs/screenshots");
+const SHOTS = path.resolve(process.env.XL_SHOTS || "../docs/screenshots");
 fs.mkdirSync(SHOTS, { recursive: true });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -225,6 +225,17 @@ try {
       const inCar = await page.evaluate(() => !!window.__xl.vehicles.current);
       const hasPedals = await page.evaluate(() => !!document.querySelector(".mc-pedals"));
       check(inCar && hasPedals, `点击交互按钮成功上车并切换为驾驶踏板 (inCar=${inCar}, pedals=${hasPedals})`);
+      const boost = await page.evaluate(() => {
+        const input = window.__xl.input;
+        const button = [...document.querySelectorAll(".mc-btn")].find((element) => element.querySelector("b")?.textContent === "NOS");
+        if (!button) return false;
+        const touch = (type) => button.dispatchEvent(new PointerEvent(type, { pointerId: 42, pointerType: "touch", bubbles: true }));
+        touch("pointerdown");
+        const pressed = input.down("ShiftLeft");
+        touch("pointercancel");
+        return pressed && !input.down("ShiftLeft");
+      });
+      check(boost, "NOS 触屏按住生效，触点取消后释放");
       await page.screenshot({ path: path.join(SHOTS, "mobile-03-portrait-drive.jpg"), type: "jpeg", quality: 88 });
     }
 

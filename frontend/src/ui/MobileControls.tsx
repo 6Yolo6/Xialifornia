@@ -50,6 +50,14 @@ export function MobileControls({ game: g }: { game: Game }) {
   const stickRef = useRef<HTMLDivElement>(null);
   const pidRef = useRef<number | null>(null);
   const autoBoostRef = useRef(false);
+  const cur = g.vehicles.current;
+  const fly = !!g.sys.fly?.active;
+  const ride = !!g.sys.director?.ride;
+  const chute = g.vehicles.parachuteActive;
+  const isHeli = !!cur?.isAir;
+  const isBoat = !!cur?.isSea;
+  const isCar = !!cur && cur.mode === "car" && !isHeli && !isBoat;
+  const isBike = !!cur && cur.mode === "bike";
 
   const show =
     ui.screen === "playing" &&
@@ -66,16 +74,14 @@ export function MobileControls({ game: g }: { game: Game }) {
     }
   }, [show, g, sprintLock]);
 
-  if (!show) return null;
+  useEffect(() => {
+    if (!isCar && !isBoat) return;
+    if (autoBoostRef.current || sprintLock) g.input.setVirtual("ShiftLeft", false);
+    autoBoostRef.current = false;
+    if (sprintLock) setSprintLock(false);
+  }, [g, isCar, isBoat, sprintLock]);
 
-  const cur = g.vehicles.current;
-  const fly = !!g.sys.fly?.active;
-  const ride = !!g.sys.director?.ride;
-  const chute = g.vehicles.parachuteActive;
-  const isHeli = !!cur?.isAir;
-  const isBoat = !!cur?.isSea;
-  const isCar = !!cur && cur.mode === "car" && !isHeli && !isBoat;
-  const isBike = !!cur && cur.mode === "bike";
+  if (!show) return null;
 
   const updateStick = (clientX: number, clientY: number) => {
     const el = stickRef.current;
@@ -195,12 +201,13 @@ export function MobileControls({ game: g }: { game: Game }) {
               <HoldBtn label="视角" sub="V" game={g} cls="sm" onTap={() => g.input.tap("KeyV")} />
               {isCar && <HoldBtn label="喇叭" sub="H" game={g} cls="sm" onTap={() => g.input.tap("KeyH")} />}
               {!isBoat && <HoldBtn label={ui.hud.autopilot ? "辅驾开" : "辅驾"} game={g} cls={`sm ${ui.hud.autopilot ? "on" : ""}`} onTap={() => g.input.tap("KeyG")} />}
+              {(isCar || isBoat) && <HoldBtn label={isBoat ? "冲刺" : "NOS"} sub="Shift" code="ShiftLeft" game={g} cls="sm pri" />}
               <HoldBtn label={isBoat ? "离艇" : "下车"} sub="E" game={g} cls="sm warn" onTap={() => g.input.tap("KeyE")} />
             </div>
             <div className="mc-pedals">
               {isCar && <HoldBtn label="漂移" sub="手刹" code="Space" game={g} cls="danger" />}
               <HoldBtn label="刹车" sub="倒车" code="KeyS" game={g} />
-              <HoldBtn label="油门" sub={isBoat ? "冲刺" : "前进"} code="KeyW" game={g} cls="pri big" />
+              <HoldBtn label="油门" sub="前进" code="KeyW" game={g} cls="pri big" />
             </div>
           </>
         )}

@@ -2,7 +2,6 @@
 import * as THREE from "three";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
-import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { CONFIG, DISTRICT_NAMES, QUALITY, QualityKey } from "./config";
 import { env } from "./env";
 import { Input } from "./input";
@@ -12,7 +11,7 @@ import { fmtTime, store, TouchMode } from "./store";
 import { Floor, Player } from "../characters/player";
 import { assetStats, DynamicSkyEnv, updateNightMaterials } from "../city/assets";
 import { Ocean } from "../ocean/ocean";
-import { GradingPass, GTAOPass } from "./postfx";
+import { BloomPass, GradingPass, GTAOPass } from "./postfx";
 import { Vehicles } from "../vehicles/vehicles";
 import { Rain } from "../weather/rain";
 import { Sky } from "../weather/sky";
@@ -33,8 +32,9 @@ export class Game {
   simSpeed = 1; autopilot = false; walkTarget: { x: number; z: number; run: boolean } | null = null; paused = false; started = false; perf = { fps: 0, ms: 0, calls: 0, tris: 0 }; showPerf = false;
   private last = 0; private hudT = 0; private saveT = 0; private frames = 0; private fpsT = 0; private lastDistrict = ""; private wxWarned = "";
   sys: Record<string, any> = {}; debugCam: number[] | null = null; // 摄影/调试机位 [x,y,z, tx,ty,tz]
-  private composer: EffectComposer | null = null; private gtaoPass: GTAOPass | null = null; private bloomPass: UnrealBloomPass | null = null; private gradingPass: GradingPass | null = null;
-  private skyEnv: DynamicSkyEnv | null = null; private usePost = false; private sceneCalls = 0; private sceneTris = 0;
+  private composer: EffectComposer | null = null; private gtaoPass: GTAOPass | null = null; private bloomPass: BloomPass | null = null; private gradingPass: GradingPass | null = null;
+  private skyEnv: DynamicSkyEnv | null = null;
+  private sceneCalls = 0; private sceneTris = 0;
   private camTargetTmp = new THREE.Vector3();
   isMobile = typeof window !== "undefined" && (window.matchMedia?.("(pointer: coarse)").matches || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent));
 
@@ -42,67 +42,60 @@ export class Game {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.isMobile, powerPreference: "high-performance" });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.info.autoReset = false;
     this.input = new Input(canvas);
     window.addEventListener("resize", () => this.resize());
     canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); store.set({ screen: "error", error: "WebGL 上下文丢失，请刷新页面或降低画质。" }); });
   }
 
-  private composerSamples = -1;
   private disposeComposer() {
     if (!this.composer) return;
     this.gtaoPass?.dispose();
     this.bloomPass?.dispose();
     this.gradingPass?.dispose();
-    this.composer.renderTarget1?.depthTexture?.dispose();
-    this.composer.renderTarget2?.depthTexture?.dispose();
     this.composer.dispose();
     this.composer = null; this.gtaoPass = null; this.bloomPass = null; this.gradingPass = null;
-    this.composerSamples = -1;
   }
   private initComposer(useAo: boolean) {
-    const mode = useAo ? 1 : 0;
-    if (this.composer && this.composerSamples === mode) return;
+    if (this.composer && !!this.gtaoPass === useAo) return;
     this.disposeComposer();
-    this.composerSamples = mode;
-    const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
-    const pr = this.renderer.getPixelRatio();
-    const pw = Math.max(1, Math.floor(w * pr)), ph = Math.max(1, Math.floor(h * pr));
+    const width = Math.max(1, this.canvas.width), height = Math.max(1, this.canvas.height);
     const gl = this.renderer.getContext();
     const canHalfFloat = !!(gl.getExtension("EXT_color_buffer_half_float") || gl.getExtension("EXT_color_buffer_float"));
-    const useMsaa = !useAo && !this.isMobile && this.renderer.capabilities.isWebGL2;
-    const rt = new THREE.WebGLRenderTarget(pw, ph, {
+    const rt = new THREE.WebGLRenderTarget(width, height, {
       type: canHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType,
-      samples: useMsaa ? 2 : 0,
+      depthBuffer: false,
     });
     const comp = new EffectComposer(this.renderer, rt);
+    comp.setPixelRatio(1);
+    const sceneTarget = comp.renderTarget2;
+    sceneTarget.depthBuffer = true;
     if (useAo) {
-      // 为双缓冲渲染目标分配彼此独立的 DepthTexture，避免 Three.js clone 共享底层纹理引发 WebGL2 反馈环路
-      comp.renderTarget1.depthTexture = new THREE.DepthTexture(pw, ph, THREE.UnsignedIntType);
-      comp.renderTarget2.depthTexture = new THREE.DepthTexture(pw, ph, THREE.UnsignedIntType);
+      sceneTarget.depthTexture = new THREE.DepthTexture(width, height, THREE.UnsignedIntType);
+    } else if (!this.isMobile && !canHalfFloat) {
+      sceneTarget.samples = Math.min(2, this.renderer.capabilities.maxSamples);
     }
-    comp.setPixelRatio(pr);
-    comp.setSize(w, h);
-    const rp = new RenderPass(this.scene, this.camera);
-    const origRender = rp.render.bind(rp);
-    rp.render = (renderer, writeBuffer, readBuffer, deltaTime, maskActive) => {
-      origRender(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
-      this.sceneCalls = renderer.info.render.calls;
-      this.sceneTris = renderer.info.render.triangles;
+    const renderPass = new RenderPass(this.scene, this.camera);
+    const renderScene = renderPass.render.bind(renderPass);
+    renderPass.render = (renderer, writeBuffer, readBuffer, deltaTime, maskActive) => {
+      const callsBefore = renderer.info.render.calls;
+      const trisBefore = renderer.info.render.triangles;
+      renderScene(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
+      this.sceneCalls = renderer.info.render.calls - callsBefore;
+      this.sceneTris = renderer.info.render.triangles - trisBefore;
     };
-    comp.addPass(rp);
-    const gtao = new GTAOPass();
-    gtao.aoEnabled = useAo;
-    gtao.enabled = useAo;
-    comp.addPass(gtao);
-    // 半分辨率 Bloom：泛光更柔和且 GPU 像素填充耗时直降 75%
-    const bloom = new UnrealBloomPass(new THREE.Vector2(Math.max(1, w >> 1), Math.max(1, h >> 1)), 0.18, 0.34, 1.12);
-    comp.addPass(bloom);
-    const grading = new GradingPass();
-    comp.addPass(grading);
+    comp.addPass(renderPass);
+    if (useAo) {
+      this.gtaoPass = new GTAOPass();
+      comp.addPass(this.gtaoPass);
+    }
+    if (canHalfFloat) {
+      this.bloomPass = new BloomPass();
+      comp.addPass(this.bloomPass);
+    }
+    this.gradingPass = new GradingPass();
+    comp.addPass(this.gradingPass);
     this.composer = comp;
-    this.gtaoPass = gtao;
-    this.bloomPass = bloom;
-    this.gradingPass = grading;
   }
 
   async init() {
@@ -123,14 +116,13 @@ export class Game {
       this.player = new Player(this); this.vehicles = new Vehicles(this); this.nav = new Nav(this);
       const { installSystems } = await import("./systems");
       await installSystems(this);
-      this.applyQuality(this.quality); this.resize();
-      const sp = this.world.city.spots.find((s: any) => s.key === "baicheng");
-      this.player.teleport(sp.x, sp.z, undefined, 2.6);
+      this.applyQuality(this.quality);
+      this.startOnBeach();
       this.weather.setPreset("partly", false, true);
       (window as any).__xl = this; (window as any).__xlStore = store;
       store.set({ screen: "menu", hasSave: !!saved, quality: this.quality, loading: { msg: "完成", f: 1 } });
       this.last = performance.now();
-      this.renderer.setAnimationLoop(() => this.frame());
+      this.renderer.setAnimationLoop(() => this.renderFrame());
     } catch (e: any) {
       console.error(e); store.set({ screen: "error", error: String(e?.message ?? e) });
     }
@@ -146,30 +138,22 @@ export class Game {
   }
   applyQuality(q: QualityKey) {
     this.quality = q; const Q = QUALITY[q]; localStorage.setItem("xl-quality", q);
-    const maxDpr = this.isMobile ? 1.5 : 2;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr) * Q.pixelRatio);
     this.terrain.build(Q.terrainLevels, Q.terrainGrid); this.sky.setSteps(Q.cloudSteps); this.chunks.setQuality(Q); this.rain.setCount(Q.rainCount);
-    this.ocean.mat.uniforms.uRange.value = Q.viewDistance; this.ocean.mat.uniforms.uDetail.value = Q.oceanDetail;
+    this.ocean.setQuality(Q.viewDistance, Q.oceanDetail);
     this.renderer.shadowMap.enabled = Q.shadows;
     this.weather.configureShadows(Q.shadows, Q.shadowSize, Q.shadowRadius);
-    this.usePost = Q.bloom && !(this.isMobile && q === "low");
-    if (this.usePost) {
+    if (!Q.bloom) this.disposeComposer();
+    this.resize();
+    if (Q.bloom) {
       const useAo = !this.isMobile && (q === "high" || q === "ultra");
       this.initComposer(useAo);
       if (this.gtaoPass) {
-        this.gtaoPass.aoEnabled = useAo;
-        this.gtaoPass.enabled = useAo;
         this.gtaoPass.material.uniforms.uStrength.value = q === "ultra" ? 0.62 : 0.48;
       }
       if (this.gradingPass) {
-        this.gradingPass.material.uniforms.uFxaa.value = useAo ? 1 : 0;
+        this.gradingPass.material.uniforms.uFxaa.value = this.composer!.renderTarget2.samples === 0 ? 1 : 0;
         this.gradingPass.material.uniforms.uSharpen.value = q === "ultra" ? 0.34 : q === "high" ? 0.26 : 0.16;
       }
-      this.composer?.setPixelRatio(this.renderer.getPixelRatio());
-      this.composer?.setSize(window.innerWidth, window.innerHeight);
-      this.bloomPass?.resolution.set(Math.max(1, window.innerWidth >> 1), Math.max(1, window.innerHeight >> 1));
-    } else {
-      this.disposeComposer();
     }
     this.camera.far = Q.viewDistance * 1.18; this.camera.updateProjectionMatrix();
     for (const s of Object.values(this.sys)) s.setQuality?.(Q);
@@ -177,9 +161,12 @@ export class Game {
   }
   resize() {
     const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
+    const pixelBudget = this.isMobile ? 1600 * 900 : 2560 * 1440;
+    const ratio = Math.min((window.devicePixelRatio || 1) * QUALITY[this.quality].pixelRatio,
+      this.isMobile ? 1.5 : 2, Math.sqrt(pixelBudget / (w * h)));
+    if (this.renderer.getPixelRatio() !== ratio) this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(w, h, false);
-    this.composer?.setSize(w, h);
-    this.bloomPass?.resolution.set(Math.max(1, w >> 1), Math.max(1, h >> 1));
+    this.composer?.setSize(Math.max(1, this.canvas.width), Math.max(1, this.canvas.height));
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
   }
 
@@ -223,12 +210,18 @@ export class Game {
     this.player.rig.root.visible = true;
     store.set({ prompt: null, actions: [], task: null, subtitle: null });
   }
+  private startOnBeach() {
+    const beach = this.world.city.spots.find((spot: { key: string }) => spot.key === "baicheng");
+    this.player.teleport(beach.x, beach.z, undefined, -1.22);
+    this.player.camPitch = 0.085;
+    this.player.firstPerson = false;
+  }
   start(mode: "new" | "continue" | "free" | "jobs" | "airport" | "map") {
     if (this.started && (mode === "new" || mode === "free")) this.resetSession();
     this.started = true; store.set({ screen: "playing", panel: null });
     const spot = (k: string) => this.world.city.spots.find((s: any) => s.key === k);
     if (mode === "continue") { this.load(); return; }
-    if (mode === "new") { const s = spot("baicheng"); this.player.teleport(s.x, s.z, undefined, 2.6); this.weather.date = CONFIG.time.startDate; this.weather.hour = CONFIG.time.startHour; this.weather.setPreset("partly", false, true); store.toast("欢迎来到厦利福尼亚。按 Tab 选择职业，M 打开全市地图，P 打开手机，F2 天气面板。", "info", 9); }
+    if (mode === "new") { this.startOnBeach(); this.weather.date = CONFIG.time.startDate; this.weather.hour = CONFIG.time.startHour; this.weather.setPreset("partly", false, true); store.toast("欢迎来到厦利福尼亚。按 Tab 选择职业，M 打开全市地图，P 打开手机，F2 天气面板。", "info", 9); }
     if (mode === "free") { const s = spot("huandao_road"); this.player.teleport(s.x, s.z); this.weather.setPreset("golden", true, true); const v = this.vehicles.summon("ebike"); if (v) { this.player.teleport(v.pos.x, v.pos.z, v.pos.y); this.vehicles.enter(v); } store.toast("自由探索：F4 自由飞行（就地降落即可换位置），M 地图可瞬移，路边青色停放点可扫码骑共享单车 / 电动车，K / L 控制背景音乐。", "info", 12); }
     if (mode === "jobs") store.set({ panel: "jobs" });
     if (mode === "map") store.set({ panel: "map" });
@@ -318,10 +311,14 @@ export class Game {
     if (prompt !== st.prompt || actions.length !== st.actions.length) store.set({ prompt, actions });
   }
 
-  private frame() {
-    const now = performance.now(), dt = Math.min(0.05, (now - this.last) / 1000); this.last = now;
+  renderFrame(fixedStep?: number) {
+    const now = performance.now(), elapsed = now - this.last, dt = Math.max(0, Math.min(0.05, fixedStep ?? elapsed / 1000));
+    this.last = now;
+    this.renderer.info.reset();
     const st = store.get();
+    const wasPaused = this.paused;
     this.paused = st.screen !== "playing" || st.panel === "pause";
+    if (this.paused && !wasPaused) this.sys.audio?.update(0);
     this.input.enabled = st.screen === "playing" && !st.panel;
     const p = this.player;
     if (st.screen === "playing" && st.panel === "pause" && this.input.hit("Escape")) {
@@ -379,10 +376,12 @@ export class Game {
     this.scene.environmentIntensity = 0.34 + (1 - this.weather.night) * 0.88 * (1 - this.weather.cur.overcast * 0.38);
     this.skyEnv?.update(this.scene, dt, env.uSunDir.value, env.uSunColor.value, env.uAmbSky.value, env.uFogColor.value, this.weather.night, this.weather.cur.overcast);
     updateNightMaterials(this.weather.night);
-    if (this.usePost && this.composer && this.bloomPass) {
-      const duskBoost = Math.max(this.weather.night, this.weather.cur.fire * 0.75);
-      this.bloomPass.strength = 0.11 + duskBoost * 0.18;
-      this.bloomPass.threshold = 1.16 - duskBoost * 0.14;
+    if (this.composer) {
+      if (this.bloomPass) {
+        const duskBoost = Math.max(this.weather.night, this.weather.cur.fire * 0.75);
+        this.bloomPass.strength = 0.11 + duskBoost * 0.18;
+        this.bloomPass.threshold = 1.16 - duskBoost * 0.14;
+      }
       this.gtaoPass?.syncCamera(this.camera);
       if (this.gradingPass) {
         const gu = this.gradingPass.material.uniforms;
@@ -392,16 +391,30 @@ export class Game {
         gu.uOvercast.value = this.weather.cur.overcast;
         gu.uBoost.value = this.vehicles.boostFactor;
       }
+      this.composer.readBuffer = this.composer.renderTarget2;
+      this.composer.writeBuffer = this.composer.renderTarget1;
       this.composer.render();
     } else {
+      const callsBefore = this.renderer.info.render.calls;
+      const trisBefore = this.renderer.info.render.triangles;
       this.renderer.render(this.scene, this.camera);
+      this.sceneCalls = this.renderer.info.render.calls - callsBefore;
+      this.sceneTris = this.renderer.info.render.triangles - trisBefore;
     }
     this.input.endFrame();
     // 统计与 HUD
-    this.frames++; if (now - this.fpsT > 500) { this.perf.fps = Math.round((this.frames * 1000) / (now - this.fpsT)); this.frames = 0; this.fpsT = now; this.perf.calls = this.usePost ? this.sceneCalls : this.renderer.info.render.calls; this.perf.tris = this.usePost ? this.sceneTris : this.renderer.info.render.triangles; }
-    this.perf.ms = dt * 1000;
+    if (this.fpsT === 0) this.fpsT = now;
+    this.frames++;
+    if (now - this.fpsT > 500) {
+      this.perf.fps = Math.round(this.frames * 1000 / (now - this.fpsT));
+      this.frames = 0;
+      this.fpsT = now;
+      this.perf.calls = this.sceneCalls;
+      this.perf.tris = this.sceneTris;
+    }
+    this.perf.ms = elapsed;
     if (now - this.hudT > 200) { this.hudT = now; this.pushHud(); store.prune(); }
-    if (now - this.saveT > 60000) { this.saveT = now; if (!this.paused) this.save(true); }
+    if (fixedStep === undefined && now - this.saveT > 60000) { this.saveT = now; if (!this.paused) this.save(true); }
   }
 
   private pushHud() {

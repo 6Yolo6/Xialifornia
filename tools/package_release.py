@@ -1,3 +1,4 @@
+import json
 import shutil
 import stat
 import sys
@@ -8,7 +9,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DIST_DIR = ROOT / "frontend" / "dist"
 RELEASE_ROOT = ROOT / "release"
-PKG_NAME = "Xialifornia-Playtest-v0.2"
+VERSION = json.loads((ROOT / "frontend/package.json").read_text(encoding="utf-8"))["version"]
+PKG_NAME = f"Xialifornia-Playtest-v{VERSION}"
 PKG_DIR = RELEASE_ROOT / PKG_NAME
 ZIP_PATH = RELEASE_ROOT / f"{PKG_NAME}.zip"
 
@@ -242,7 +244,7 @@ exec "$PY_BIN" -m http.server "$PORT" --bind 127.0.0.1 --directory "$WWW_DIR"
 """
 
 README_TXT = """======================================================
-  XIALIFORNIA / 厦利福尼亚  试玩测试版 (v0.2)
+  XIALIFORNIA / 厦利福尼亚  试玩测试版 (v{version})
   基于真实厦门地理数据的 3D 开放世界城市生活 & GTA 沙盒原型
 ======================================================
 
@@ -299,6 +301,8 @@ def main() -> int:
         return 1
 
     RELEASE_ROOT.mkdir(parents=True, exist_ok=True)
+    if PKG_DIR.resolve().parent != RELEASE_ROOT.resolve() or not PKG_DIR.name.startswith("Xialifornia-Playtest-v"):
+        raise ValueError("Unexpected release directory")
     if PKG_DIR.exists():
         shutil.rmtree(PKG_DIR)
     PKG_DIR.mkdir(parents=True, exist_ok=True)
@@ -309,7 +313,7 @@ def main() -> int:
     (PKG_DIR / "双击开始游戏.bat").write_bytes(BAT_CONTENT.encode("ascii"))
     (PKG_DIR / "launch_server.ps1").write_bytes(PS1_CONTENT.encode("utf-8-sig"))
     (PKG_DIR / "start_mac_linux.sh").write_bytes(SH_CONTENT.encode("utf-8"))
-    (PKG_DIR / "游玩说明.txt").write_bytes(README_TXT.encode("utf-8-sig"))
+    (PKG_DIR / "游玩说明.txt").write_bytes(README_TXT.replace("{version}", VERSION).encode("utf-8-sig"))
 
     if ZIP_PATH.exists():
         ZIP_PATH.unlink()

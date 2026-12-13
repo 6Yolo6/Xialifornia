@@ -3,16 +3,17 @@ import * as THREE from "three";
 import { env, ENV_PARS } from "../game/env";
 
 const ROAD_V = /* glsl */ `
-attribute vec3 attr; varying vec2 vUv; varying vec3 vAttr; varying vec3 vW;
+attribute vec3 attr; varying vec2 vUv; varying vec3 vAttr; varying vec3 vW; varying vec3 vRoadRelative;
 void main() {
   vec3 p = position; vUv = uv; vAttr = attr;
+  vRoadRelative = p - cameraPosition;
   float st = mod(attr.z, 2.0);
   p.y += (1.0 - st) * min(distance(p, cameraPosition) * 0.00045, 2.4); // 远处轻微抬升，避免与地形深度冲突
   vW = p; gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
 const ROAD_F = /* glsl */ `
 precision highp float;
-varying vec2 vUv; varying vec3 vAttr; varying vec3 vW;
+varying vec2 vUv; varying vec3 vAttr; varying vec3 vW; varying vec3 vRoadRelative;
 ${ENV_PARS}
 float bit(float v, float b) { return step(0.5, mod(floor(v / b), 2.0)); }
 float sdSeg(vec2 p, vec2 a, vec2 b) {
@@ -170,11 +171,19 @@ void main() {
   col += alb * headlight(vW, n);
   float puddle = smoothstep(0.42, 0.7, vnoise(vW.xz * 0.13)) * uWet;
   float g = uWet * (0.25 + 0.75 * puddle) * gloss / 0.35 * (1.0 - tunnel);
+  vec3 faceNormal = cross(dFdx(vRoadRelative), dFdy(vRoadRelative));
+  if (faceNormal.y < 0.0) faceNormal = -faceNormal;
+  vec3 roadNormal = dot(faceNormal, faceNormal) > 1e-20 ? normalize(faceNormal) : vec3(0.0, 1.0, 0.0);
   // 雨滴涟漪扰动（雨天湿路面高频水波纹）
   float ripple = sin(length(fract(vW.xz * 0.65) - 0.5) * 34.0 - uTime * 11.0) * smoothstep(0.15, 0.7, uFx.z) * puddle * nearD;
-  vec3 rn = normalize(vec3((vnoise(vW.xz * 1.7 + uTime * 0.6) - 0.5) * 0.055 * (1.0 + uFx.z * 2.5) + ripple * 0.035, 1.0, (vnoiseG(vW.xz * 1.7 - uTime * 0.5) - 0.5) * 0.055 * (1.0 + uFx.z * 2.5) - ripple * 0.035));
-  vec3 R = reflect(-V, rn); R.y = abs(R.y);
-  float fres = 0.05 + 0.95 * powS(1.0 - max(V.y, 0.0), 4.0);
+  float waveAmp = 0.055 * (1.0 + uFx.z * 2.5);
+  vec3 wetDetail = vec3((vnoise(vW.xz * 1.7 + uTime * 0.6) - 0.5) * waveAmp + ripple * 0.035,
+                        0.0,
+                        (vnoiseG(vW.xz * 1.7 - uTime * 0.5) - 0.5) * waveAmp - ripple * 0.035);
+  vec3 wetTangentDetail = wetDetail - roadNormal * dot(roadNormal, wetDetail);
+  vec3 rn = normalize(roadNormal + wetTangentDetail);
+  vec3 R = reflect(-V, rn);
+  float fres = 0.05 + 0.95 * powS(1.0 - clamp(dot(V, rn), 0.0, 1.0), 4.0);
   col = mix(col, skyBase(R, uSunDir), clamp(fres * g * 1.3, 0.0, 0.92));
   col += uSunColor * powS(max(dot(R, uLightDir), 0.0), 180.0) * g * 2.5;
   vec3 Hh = normalize(uLightDir + V);
@@ -331,15 +340,13 @@ void main() {
       vec3 R = reflect(-V, n); R.y = abs(R.y);
       float fr = 0.08 + 0.92 * powS(1.0 - max(dot(n, V), 0.0), 4.0);
       float paraFade = 1.0 - smoothstep(140.0, 340.0, dist);
-      vec3 roomCol;
-      if (pane > 0.1 && paraFade > 0.02) {
+      float parallaxWeight = paraFade * smoothstep(0.10, 0.20, pane);
+      vec3 roomCol = mix(vec3(0.035, 0.05, 0.075), vec3(0.11, 0.10, 0.09), curtain * 0.45) * (uAmbSky + uSunColor * 0.25 + 0.08);
+      if (parallaxWeight > 0.0) {
         vec3 pRoom = interiorParallax(wuv, V, n, id, rnd, modernGlass, lit, warm);
         vec3 blindCol = mix(vec3(0.16, 0.15, 0.14) * (uAmbSky + 0.16), warm * 0.42, lit) * (0.85 + 0.15 * sin(wuv.y * 42.0));
         pRoom = mix(pRoom, blindCol, curtain * 0.38);
-        vec3 farRoom = mix(vec3(0.035, 0.05, 0.075), vec3(0.11, 0.10, 0.09), curtain * 0.45) * (uAmbSky + uSunColor * 0.25 + 0.08) + warm * lit * 0.9;
-        roomCol = mix(farRoom, pRoom, paraFade);
-      } else {
-        roomCol = mix(vec3(0.035, 0.05, 0.075), vec3(0.11, 0.10, 0.09), curtain * 0.45) * (uAmbSky + uSunColor * 0.25 + 0.08);
+        roomCol = mix(roomCol, pRoom, parallaxWeight);
       }
       vec3 skyRefl = skyBase(R, uSunDir) * mix(1.0, 0.68, uNight * 0.5);
       float reflAmt = mix(0.24 + 0.58 * fr, 0.12 + 0.28 * fr, lit * uNight);

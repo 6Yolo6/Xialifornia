@@ -47,8 +47,13 @@ uniform float uDetail;
 ${ENV_PARS}
 ${HEIGHT_FN}
 ${WAVES}
+vec4 oceanNoise(vec2 w, float scale, vec2 offset, vec2 gradX, vec2 gradY) {
+  return textureGrad(uNoise, (w * scale + offset + 0.5) / 256.0, gradX * scale, gradY * scale);
+}
 void main() {
-  vec2 w = vW.xz; vec3 toF = vW - cameraPosition; float dist = length(toF); vec3 V = -toF / max(dist, 0.001);
+  vec2 w = vW.xz;
+  vec2 noiseGradX = dFdx(w) / 256.0, noiseGradY = dFdy(w) / 256.0;
+  vec3 toF = vW - cameraPosition; float dist = length(toF); vec3 V = -toF / max(dist, 0.001);
   float depth = uSea - terrainH(w);
   if (depth < -0.25) discard;
   float waveCnt = dist < 450.0 ? 6.0 : (dist < 1800.0 ? 3.0 : 2.0);
@@ -85,7 +90,8 @@ void main() {
   vec3 waterCol = mix(shallow, midBay, smoothstep(0.1, 4.8, depth));
   waterCol = mix(waterCol, deep, smoothstep(4.5, 18.0, depth));
   vec3 body = waterCol * lightAmt;
-  body = mix(body, vec3(0.18, 0.17, 0.12) * lightAmt, uWave > 1.8 ? 0.35 * smoothstep(12.0, 0.0, depth) : 0.0); // 风暴时近岸浑浊
+  float turbidity = smoothstep(1.8, 2.1, uWave) * (1.0 - smoothstep(0.0, 12.0, depth)) * 0.35;
+  body = mix(body, vec3(0.18, 0.17, 0.12) * lightAmt, turbidity); // 风暴时近岸浑浊
   // 物理约束次表面散射（SSS）：仅在近中景低空、且严格受逆光与薄浪尖调制时透出柔和海蓝绿
   float sssFade = (1.0 - smoothstep(180.0, 720.0, dist)) * (1.0 - smoothstep(45.0, 220.0, cameraPosition.y));
   float crest = smoothstep(0.18, 0.78, wf.x / max(vAmp * 0.75, 0.10)) * smoothstep(0.08, 0.32, vAmp);
@@ -97,15 +103,40 @@ void main() {
   // 太阳/月亮在海面上的长条形光带 + 细碎微浪日耀闪烁（Sun Glitter）
   float rough = clamp(0.12 + uWind.z * 0.012 + dist * 0.00002, 0.05, 0.6);
   float sd = max(dot(R, uLightDir), 0.0);
-  float glitter = smoothstep(0.76, 0.96, vnoise(w * 2.6 + t * 28.0) * 0.55 + vnoiseG(w * 4.3 - t * 22.0) * 0.45) * (1.0 - smoothstep(220.0, 1400.0, dist));
-  col += uSunColor * (powS(sd, mix(1350.0, 65.0, rough)) * 3.8 + powS(sd, 120.0) * glitter * 1.45 + powS(sd, 26.0) * 0.06) * (1.0 - uHaze.y);
+  float specular = powS(sd, mix(1350.0, 65.0, rough)) * 3.8 + powS(sd, 26.0) * 0.06;
+  float glitterMask = (1.0 - smoothstep(220.0, 1400.0, dist))
+    * smoothstep(0.0, 0.45, depth) * smoothstep(0.88, 0.93, sd);
+  if (glitterMask > 0.0 && uHaze.y < 1.0) {
+    float glitterNoise = oceanNoise(w, 2.6, t * 28.0, noiseGradX, noiseGradY).r * 0.55
+      + oceanNoise(w, 4.3, -t * 22.0, noiseGradX, noiseGradY).g * 0.45;
+    specular += powS(sd, 120.0) * smoothstep(0.76, 0.96, glitterNoise) * glitterMask * 1.45;
+  }
+  col += uSunColor * specular * (1.0 - uHaze.y);
   // 泡沫：岸线 + 浪尖白帽
-  float fn = vnoise(w * 1.6 + t * 30.0) * 0.6 + vnoiseG(w * 0.5 - t * 12.0) * 0.4;
-  float surfBand1 = smoothstep(1.45 + uWave * 0.85, 0.0, depth) * (0.42 + 0.58 * sin(depth * 5.4 - uTime * 1.45 + fn * 4.6));
-  float surfBand2 = smoothstep(0.45, 0.0, depth) * 0.75;
-  float shore = max(surfBand1, surfBand2);
-  float caps = smoothstep(0.55, 1.0, wf.x / max(vAmp * 0.55, 0.05)) * smoothstep(0.9, 2.4, uWave) + smoothstep(2.2, 3.8, uWave) * 0.25;
-  float foam = clamp(shore * smoothstep(0.35, 0.75, fn + shore * 0.4) + caps * smoothstep(0.4, 0.8, fn), 0.0, 1.0);
+  float shoreMask = 1.0 - smoothstep(0.0, 1.45 + uWave * 0.85, depth);
+  float caps = 0.0;
+  if (uWave > 0.9) {
+    caps = smoothstep(0.55, 1.0, wf.x / max(vAmp * 0.55, 0.05)) * smoothstep(0.9, 2.4, uWave)
+      + smoothstep(2.2, 3.8, uWave) * 0.25;
+  }
+  float foam = 0.0;
+  if (shoreMask > 0.0 || caps > 0.0) {
+    float foamDetail = 1.0 - smoothstep(900.0, 2400.0, dist);
+    float foamNoise = 0.5;
+    float surfPulse = 0.42;
+    if (foamDetail > 0.0) {
+      float detailNoise = oceanNoise(w, 1.6, t * 30.0, noiseGradX, noiseGradY).r * 0.6
+        + oceanNoise(w, 0.5, -t * 12.0, noiseGradX, noiseGradY).g * 0.4;
+      foamNoise = mix(foamNoise, detailNoise, foamDetail);
+      if (shoreMask > 0.0) {
+        surfPulse += 0.58 * sin(depth * 5.4 - uTime * 1.45 + detailNoise * 4.6) * foamDetail;
+      }
+    }
+    float shoreRim = (1.0 - smoothstep(0.0, 0.45, depth)) * 0.75;
+    float shore = max(shoreMask * surfPulse, shoreRim);
+    foam = clamp(shore * smoothstep(0.35, 0.75, foamNoise + shore * 0.4)
+      + caps * smoothstep(0.4, 0.8, foamNoise), 0.0, 1.0);
+  }
   col = mix(col, (uSunColor * 0.5 + uAmbSky) * 0.85, foam * 0.85);
   col = applyFog(col, toF);
   float alpha = smoothstep(-0.05, 0.45, depth + foam * 0.3);
@@ -114,13 +145,30 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
+function segmentsForDetail(detail: number) {
+  return detail >= 3 ? 148 : detail === 2 ? 112 : 76;
+}
+
+function makeOceanGeometry(segments: number) {
+  const geometry = new THREE.PlaneGeometry(2, 2, segments, segments);
+  geometry.rotateX(-Math.PI / 2);
+  return geometry;
+}
+
 export class Ocean {
-  mesh: THREE.Mesh; mat: THREE.ShaderMaterial;
+  mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>; mat: THREE.ShaderMaterial;
   constructor(range: number, detail: number) {
-    const n = detail >= 3 ? 148 : detail === 2 ? 112 : 76;
-    const g = new THREE.PlaneGeometry(2, 2, n, n); g.rotateX(-Math.PI / 2);
     this.mat = new THREE.ShaderMaterial({ uniforms: { ...env, ...worldTex, uCenter: { value: new THREE.Vector2() }, uRange: { value: range }, uDetail: { value: detail } }, vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: true });
-    this.mesh = new THREE.Mesh(g, this.mat); this.mesh.frustumCulled = false; this.mesh.renderOrder = 5;
+    this.mesh = new THREE.Mesh(makeOceanGeometry(segmentsForDetail(detail)), this.mat); this.mesh.frustumCulled = false; this.mesh.renderOrder = 5;
+  }
+  setQuality(viewDistance: number, detail: number) {
+    this.mat.uniforms.uRange.value = viewDistance;
+    this.mat.uniforms.uDetail.value = detail;
+    const segments = segmentsForDetail(detail);
+    const previousGeometry = this.mesh.geometry;
+    if (previousGeometry.parameters.widthSegments === segments) return;
+    this.mesh.geometry = makeOceanGeometry(segments);
+    previousGeometry.dispose();
   }
   update(cam: THREE.Vector3) { (this.mat.uniforms.uCenter.value as THREE.Vector2).set(cam.x, cam.z); }
 }

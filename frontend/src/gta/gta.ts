@@ -7,6 +7,8 @@ import { store } from "../game/store";
 import { F } from "../world/WorldData";
 import type { Vehicle } from "../vehicles/vehicles";
 import { bakeStaticGroup, box, cyl, label, M, makePoliceCar, makeVehicle, VehicleKind } from "../characters/models";
+import { displayPlinth, lightDisplayCar } from "./showroom";
+import { palmFrond } from "../city/frond";
 
 // 程序化室内 PBR 材质缓存（水磨石抛光地砖 & 暖橡木地板，零外部资产）
 let cachedTerrazzoMat: THREE.MeshStandardMaterial | null = null;
@@ -36,7 +38,7 @@ function makeTerrazzoMat(): THREE.MeshStandardMaterial {
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(4, 3);
   tex.colorSpace = THREE.SRGBColorSpace;
-  cachedTerrazzoMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.24, metalness: 0.08 });
+  cachedTerrazzoMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.47, metalness: 0.04 });
   return cachedTerrazzoMat;
 }
 
@@ -68,15 +70,17 @@ function makeOakPlankMat(): THREE.MeshStandardMaterial {
 function makePottedPalm(x: number, z: number, scale = 1): THREE.Group {
   const g = new THREE.Group();
   g.position.set(x, 0.22, z);
-  g.add(cyl(0.28 * scale, 0.56 * scale, M(0xc8744c), 0, 0.28 * scale, 0, 10));
-  g.add(cyl(0.24 * scale, 0.06 * scale, M(0x463224), 0, 0.56 * scale, 0, 8));
-  g.add(cyl(0.055 * scale, 0.9 * scale, M(0x6b4c32), 0, 0.95 * scale, 0, 6));
-  const leafMat = M(0x2d6e3f);
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2;
-    const frond = box(0.22 * scale, 0.04 * scale, 0.78 * scale, leafMat, Math.sin(a) * 0.36 * scale, 1.42 * scale + (i % 2) * 0.14 * scale, Math.cos(a) * 0.36 * scale);
-    frond.rotation.set(-0.35 - (i % 2) * 0.15, a, 0, "YXZ");
-    g.add(frond);
+  g.scale.setScalar(scale);
+  const profile = [[0.16, 0], [0.19, 0.03], [0.27, 0.39], [0.27, 0.49], [0.285, 0.51], [0.285, 0.56], [0.25, 0.56], [0.24, 0.48]];
+  g.add(new THREE.Mesh(new THREE.LatheGeometry(profile.map(([radius, height]) => new THREE.Vector2(radius, height)), 24), M(0xb86a49)));
+  g.add(cyl(0.25, 0.02, M(0x463224), 0, 0.49, 0, 20));
+  g.add(cyl(0.04, 0.88, M(0x735132), 0, 0.91, 0, 8));
+  for (let index = 0; index < 13; index++) {
+    const layer = index % 3;
+    const leaf = palmFrond(0.9 - layer * 0.21, 0.135, 0.24 + layer * 0.23, 0.54 - layer * 0.20);
+    leaf.rotateY(index * 2.4);
+    leaf.translate(0, 1.22 + layer * 0.06, 0);
+    g.add(new THREE.Mesh(leaf, M([0x23563a, 0x32774a, 0x568c4c][layer], 0, { side: THREE.DoubleSide })));
   }
   return g;
 }
@@ -108,6 +112,7 @@ export interface SpeedTrapGate {
 interface ActiveMission {
   id: "street_race" | "bridge_heist" | "boat_race" | "heli_tour" | "drift_master";
   title: string;
+  vehicle: Vehicle;
   checkpoints: CheckpointNode[];
   trackPts: THREE.Vector3[];
   idx: number;
@@ -123,6 +128,10 @@ interface ActiveMission {
   navSyncedIdx: number;
   driftTotal: number;
   driftTarget: number;
+}
+
+export function activeMissionVehicle(missionVehicle: Vehicle | null, currentVehicle: Vehicle | null): Vehicle | null {
+  return missionVehicle && currentVehicle === missionVehicle ? missionVehicle : null;
 }
 
 export class GtaSandbox {
@@ -141,10 +150,14 @@ export class GtaSandbox {
   private group = new THREE.Group();
   private police: PoliceUnit[] = [];
   private displayCar: THREE.Group | null = null;
+  private displayContact: THREE.Mesh | null = null;
+  private showroomLight: THREE.SpotLight | null = null;
+  private showroomPosition = new THREE.Vector3();
+  private releaseShowroomReflection: (() => void) | null = null;
   private pavilions: { root: THREE.Group; x: number; z: number }[] = [];
   private speedHeatT = 0;
   private blinkT = 0;
-  private trapTimer = 0;
+  private trapPositions = new WeakMap<Vehicle, { pos: THREE.Vector3; speed: number }>();
 
   constructor(private g: Game) {
     g.scene.add(this.group);
@@ -232,6 +245,10 @@ export class GtaSandbox {
 
   applyPaint(hex: number) {
     this.selectedPaint = hex;
+    this.displayCar?.traverse((node) => {
+      const material = (node as THREE.Mesh).material;
+      if (material instanceof THREE.MeshStandardMaterial && material.name === "body_paint") material.color.setHex(hex);
+    });
     if (this.g.vehicles.current) {
       this.g.vehicles.repaint(this.g.vehicles.current, hex);
       store.toast("已完成 4S 定制车漆喷涂！", "good", 2.5);
@@ -338,8 +355,12 @@ export class GtaSandbox {
     this.interiors.push({ id: "dealership", name: "4S 豪车展厅 & 改装车库", desc: "免费试驾超跑/SUV/快艇/直升机 · 定制喷漆", ...d4 });
     this.makeInteriorPavilion(d4, 16, 11, 5.0, "XIALIFORNIA MOTORS 4S", "#141d2a", 0xe8edf4, 0xff6b2b, (root) => {
       const terrazzo = makeTerrazzoMat();
-      const slate = M(0x2d3542), walnut = M(0x6e472b), marble = M(0xeaecef), chrome = M(0xb8c4d2);
-      const warmLed = M(0xffba6b, 0x99581a), leather = M(0x8c5534);
+      const slate = new THREE.MeshStandardMaterial({ color: 0x252a31, roughness: 0.68 });
+      const walnut = new THREE.MeshStandardMaterial({ color: 0x71462d, roughness: 0.66 });
+      const marble = new THREE.MeshStandardMaterial({ color: 0xe7e3db, roughness: 0.43 });
+      const brushedSteel = new THREE.MeshStandardMaterial({ color: 0x555e6a, metalness: 0.27, roughness: 0.60 });
+      const warmLed = new THREE.MeshStandardMaterial({ color: 0xac7642, emissive: 0xffba6b, emissiveIntensity: 0.92 });
+      const leather = new THREE.MeshStandardMaterial({ color: 0x8c5534, roughness: 0.82 });
       root.add(box(15.4, 0.14, 10.4, terrazzo, 0, 0.14, 0));
       root.add(box(15.0, 0.02, 0.45, slate, 0, 0.22, 4.7));
       root.add(box(15.0, 0.02, 0.45, slate, 0, 0.22, -4.8));
@@ -350,15 +371,23 @@ export class GtaSandbox {
       const featSign = label("XIALIFORNIA MOTORS · GT-X", 5.8, 0.92, { bg: "#18212f", fg: "#ffd890" });
       featSign.position.set(0, 3.35, -4.98);
       root.add(featSign);
-      root.add(cyl(3.45, 0.14, slate, 0, 0.28, -0.5, 28));
-      root.add(cyl(3.28, 0.07, warmLed, 0, 0.37, -0.5, 28));
-      root.add(cyl(3.15, 0.16, M(0xdce3ec), 0, 0.46, -0.5, 28));
-      root.add(cyl(2.85, 0.04, chrome, 0, 0.55, -0.5, 28));
+      const { plinth, contact } = displayPlinth(brushedSteel, slate, warmLed);
+      plinth.name = "display_plinth";
+      plinth.position.z = -0.5;
+      root.add(plinth);
+      this.displayContact = contact;
       const car = makeVehicle("sports", 0xe62b22);
       car.name = "display_car";
-      car.position.set(0, 0.57, -0.5);
+      car.position.set(0, 0.552, -0.5);
       root.add(car);
       this.displayCar = car;
+      const lamp = new THREE.SpotLight(0xffdfba, 9, 12, 0.86, 0.88, 1.55);
+      lamp.position.set(-1.35, 4.82, 0.9);
+      lamp.target.position.set(0.4, 0.4, -1.1);
+      lamp.visible = false;
+      root.add(lamp, lamp.target);
+      this.showroomLight = lamp;
+      this.showroomPosition.set(d4.x, d4.y, d4.z);
       root.add(box(3.6, 1.04, 0.92, marble, -5.35, 0.72, -3.1));
       root.add(box(3.7, 0.1, 1.02, walnut, -5.35, 1.26, -3.1));
       root.add(box(0.86, 0.48, 0.06, M(0x18202c, 0x20486e), -5.35, 1.56, -3.18));
@@ -379,7 +408,8 @@ export class GtaSandbox {
       PAINTS.forEach((p, idx) => {
         const py = 1.85 - Math.floor(idx / 3) * 0.62;
         const pz = 0.55 + (idx % 3) * 0.65;
-        root.add(cyl(0.18, 0.08, M(p.hex), 7.0, py, pz, 12));
+        root.add(cyl(0.205, 0.04, brushedSteel, 7.02, py, pz, 24, "x"));
+        root.add(cyl(0.173, 0.075, M(p.hex), 7.0, py, pz, 24, "x"));
       });
       root.add(makePottedPalm(-6.6, 3.8, 1.15));
       root.add(makePottedPalm(6.6, 3.8, 1.15));
@@ -396,14 +426,16 @@ export class GtaSandbox {
     this.makeInteriorPavilion(cf, 10, 7.5, 3.8, "24H SEASIDE CAFÉ & MART", "#114d3c", 0xf7efe4, 0x26d07c, (root) => {
       const oak = makeOakPlankMat();
       const wood = M(0x6d472a), marble = M(0xeeeae3), dark = M(0x252b34), brass = M(0xc8a464);
-      const glassCase = new THREE.MeshStandardMaterial({ color: 0xaad8ec, roughness: 0.12, metalness: 0.25, transparent: true, opacity: 0.42 });
+      const glassCase = new THREE.MeshStandardMaterial({ color: 0xaad8ec, roughness: 0.12, metalness: 0.25, transparent: true, depthWrite: false, opacity: 0.26 });
       root.add(box(9.4, 0.14, 6.9, oak, 0, 0.14, 0));
       root.add(box(4.8, 1.02, 0.88, wood, 0, 0.72, -1.9));
       root.add(box(4.94, 0.08, 0.98, marble, 0, 1.26, -1.9));
       for (let s = -5; s <= 5; s++) root.add(box(0.08, 0.92, 0.06, M(0x52341e), s * 0.4, 0.72, -1.43));
       root.add(box(0.76, 0.56, 0.48, dark, -1.2, 1.58, -1.95));
       root.add(box(0.68, 0.16, 0.18, M(0xb8c2cc), -1.2, 1.66, -1.7));
-      root.add(box(1.35, 0.58, 0.62, glassCase, 1.15, 1.59, -1.85));
+      const pastryCover = box(1.35, 0.58, 0.62, glassCase, 1.15, 1.59, -1.85);
+      pastryCover.name = "pavilion_glass";
+      root.add(pastryCover);
       for (const px of [0.78, 1.15, 1.52]) root.add(cyl(0.11, 0.1, M(0xe3a44c), px, 1.38, -1.85, 8));
       const menuSign = label("ICED AMERICANO ¥18 · LATTE · CROISSANT", 4.6, 0.62, { bg: "#173c30", fg: "#f9e7b8" });
       menuSign.position.set(0, 2.75, -3.55);
@@ -429,7 +461,9 @@ export class GtaSandbox {
             root.add(cyl(0.06, 0.24, M(drinkCols[(r + c) % drinkCols.length]), sx - Math.sign(sx) * 0.36, 0.72 + r * 0.54, -1.65 + c * 0.62, 6));
           }
         }
-        root.add(box(0.06, 1.95, 3.0, glassCase, sx - Math.sign(sx) * 0.48, 1.25, -0.7));
+        const coolerDoor = box(0.06, 1.95, 3.0, glassCase, sx - Math.sign(sx) * 0.48, 1.25, -0.7);
+        coolerDoor.name = "pavilion_glass";
+        root.add(coolerDoor);
       }
       root.add(makePottedPalm(-3.8, 2.6, 0.85));
       root.add(cyl(0.16, 0.04, brass, 0, 1.3, -1.8, 8));
@@ -454,7 +488,7 @@ export class GtaSandbox {
     const root = new THREE.Group();
     root.position.set(loc.x, loc.y, loc.z);
     root.rotation.y = loc.yaw;
-    const wall = M(wallHex), glass = new THREE.MeshStandardMaterial({ color: 0x7cb6da, roughness: 0.12, metalness: 0.5, transparent: true, opacity: 0.32 });
+    const wall = M(wallHex), glass = new THREE.MeshStandardMaterial({ color: 0x9cbdcd, roughness: 0.19, metalness: 0.12, transparent: true, depthWrite: false, opacity: 0.20, side: THREE.DoubleSide, forceSinglePass: true });
     const roof = M(0x272f3a), mullion = M(0x2b323d), trim = new THREE.MeshBasicMaterial({ color: accentHex });
     const soffit = M(0x363e4a), lightBar = M(0xf6ead0, 0x6b5838);
     // 深埋石材地基台座 + 门前迎宾平台 + 屋顶 + 后墙 + 左右落地玻璃墙 + 前面敞开大门
@@ -462,11 +496,17 @@ export class GtaSandbox {
     root.add(box(w * 0.78, 0.22, 3.4, M(0x9a9c9e), 0, -0.05, d / 2 + 1.7));
     root.add(box(w * 0.78, 4.2, 3.4, M(0x686b70), 0, -2.28, d / 2 + 1.7));
     root.add(box(w * 0.84, 0.1, 0.55, mullion, 0, 0.1, d / 2 + 0.12));
-    root.add(box(w + 1.1, 0.36, d + 1.3, roof, 0, h + 0.16, 0.2));
+    const canopy = box(w + 1.1, 0.36, d + 1.3, roof, 0, h + 0.16, 0.2);
+    canopy.castShadow = true;
+    root.add(canopy);
     root.add(box(w + 1.18, 0.11, d + 1.38, trim, 0, h + 0.36, 0.2));
     root.add(box(w, h, 0.3, wall, 0, h / 2, -d / 2));
     for (const sx of [-1, 1]) {
-      root.add(box(0.14, h, d, glass, sx * (w / 2), h / 2, 0));
+      const curtainWall = new THREE.Mesh(new THREE.PlaneGeometry(d, h), glass);
+      curtainWall.name = "pavilion_glass";
+      curtainWall.position.set(sx * (w / 2), h / 2, 0);
+      curtainWall.rotation.y = sx * Math.PI / 2;
+      root.add(curtainWall);
       root.add(box(0.28, h, 0.28, mullion, sx * (w / 2), h / 2, d / 2));
       root.add(box(0.28, h, 0.28, mullion, sx * (w / 2), h / 2, -d / 2));
       const bays = Math.max(2, Math.round(d / 2.6));
@@ -488,7 +528,7 @@ export class GtaSandbox {
     sign.position.set(0, h + 0.92, d / 2 + 0.52);
     root.add(sign);
     furnish(root);
-    bakeStaticGroup(root, new Set(["display_car"]));
+    bakeStaticGroup(root, new Set(["display_car", "display_plinth", "pavilion_glass"]));
     this.group.add(root);
     this.pavilions.push({ root, x: loc.x, z: loc.z });
     // 注册可行走室内地面 Floor（正向 yaw 配合标准逆旋转矩阵，与 3D 建筑严格对齐）
@@ -673,35 +713,58 @@ export class GtaSandbox {
   }
 
   checkSpeedTraps(v: Vehicle, dt: number) {
-    this.trapTimer -= dt;
-    if (this.trapTimer > 0) return;
-    this.trapTimer = 0.1;
-    const kmh = Math.round(Math.abs(v.speed) * 3.6);
+    const previous = this.trapPositions.get(v);
+    if (!previous) {
+      this.trapPositions.set(v, { pos: v.pos.clone(), speed: v.speed });
+      return;
+    }
+    const roadCar = v.mode === "car" && !v.isAir && !v.isSea;
+    const maxStep = Math.max(8, (Math.abs(previous.speed) + Math.abs(v.speed)) * 0.5 * dt * 2.5 + 3);
+    const plausibleStep = previous.pos.distanceTo(v.pos) <= maxStep;
     for (let i = 0; i < this.speedTraps.length; i++) {
       const trap = this.speedTraps[i];
-      if (trap.cd > 0) { trap.cd = Math.max(0, trap.cd - 0.1); continue; }
-      if (kmh < 65) continue;
-      const dx = v.pos.x - trap.x, dz = v.pos.z - trap.z;
-      if (dx * dx + dz * dz <= 16 * 16 && Math.abs(v.pos.y - trap.y) < 6) {
-        trap.cd = 18;
-        trap.flashT = 1.4;
-        const isRecord = kmh > trap.bestKmh;
-        if (isRecord) trap.bestKmh = kmh;
-        this.g.sys.audio?.playSfx?.("trap");
-        if (kmh >= trap.targetKmh) {
-          const gold = kmh >= trap.targetKmh + 28;
-          const firstClear = !trap.done;
-          if (firstClear) trap.done = true;
-          const reward = (gold ? 200 : 110) + (firstClear ? 120 : 0) + (isRecord ? 50 : 0);
-          v.nitro = Math.min(1, v.nitro + 0.35);
-          this.g.addMoney(reward, `${gold ? "🏆 金牌极速" : "⚡ 测速通关"} ${trap.name} ${kmh} km/h${isRecord ? " (新纪录!)" : ""}`);
-          store.bump();
-        } else {
-          store.toast(`📸 ${trap.name}：${kmh} km/h（达标需 ${trap.targetKmh} km/h，按 Shift 氮气冲刺！）`, "info", 3.5);
-        }
-        break;
+      trap.cd = Math.max(0, trap.cd - dt);
+      if (!plausibleStep || !roadCar || trap.cd > 0) continue;
+
+      const sinYaw = Math.sin(trap.yaw), cosYaw = Math.cos(trap.yaw);
+      const previousDx = previous.pos.x - trap.x, previousDz = previous.pos.z - trap.z;
+      const currentDx = v.pos.x - trap.x, currentDz = v.pos.z - trap.z;
+      const previousLong = previousDx * sinYaw + previousDz * cosYaw;
+      const currentLong = currentDx * sinYaw + currentDz * cosYaw;
+      const crossed = (previousLong < 0 && currentLong >= 0) || (previousLong > 0 && currentLong <= 0);
+      if (!crossed) continue;
+
+      const fraction = -previousLong / (currentLong - previousLong);
+      const crossingX = previous.pos.x + (v.pos.x - previous.pos.x) * fraction;
+      const crossingY = previous.pos.y + (v.pos.y - previous.pos.y) * fraction;
+      const crossingZ = previous.pos.z + (v.pos.z - previous.pos.z) * fraction;
+      const crossingDx = crossingX - trap.x, crossingDz = crossingZ - trap.z;
+      const lateral = crossingDx * cosYaw - crossingDz * sinYaw;
+      const crossingSpeed = previous.speed + (v.speed - previous.speed) * fraction;
+      const kmh = Math.round(Math.abs(crossingSpeed) * 3.6);
+      const halfSpan = 7.3 + v.spec.width * 0.5;
+      if (Math.abs(lateral) > halfSpan || Math.abs(crossingY - trap.y) >= 6) continue;
+
+      trap.cd = 18;
+      trap.flashT = 1.4;
+      const isRecord = kmh > trap.bestKmh;
+      if (isRecord) trap.bestKmh = kmh;
+      this.g.sys.audio?.playSfx?.("trap");
+      if (kmh >= trap.targetKmh) {
+        const gold = kmh >= trap.targetKmh + 28;
+        const firstClear = !trap.done;
+        if (firstClear) trap.done = true;
+        const reward = (gold ? 200 : 110) + (firstClear ? 120 : 0) + (isRecord ? 50 : 0);
+        v.nitro = Math.min(1, v.nitro + 0.35);
+        this.g.addMoney(reward, `${gold ? "🏆 金牌极速" : "⚡ 测速通关"} ${trap.name} ${kmh} km/h${isRecord ? " (新纪录!)" : ""}`);
+        store.bump();
+      } else {
+        store.toast(`📸 ${trap.name}：${kmh} km/h（达标需 ${trap.targetKmh} km/h，按 Shift 氮气冲刺！）`, "info", 3.5);
       }
+      break;
     }
+    previous.pos.copy(v.pos);
+    previous.speed = v.speed;
   }
 
   navToTrap(id: string) {
@@ -730,8 +793,9 @@ export class GtaSandbox {
     store.toast(`已就位【${t.name}】测速冲刺段：按住 W + Shift 氮气冲破 ${t.targetKmh} km/h！`, "good", 4.5);
   }
 
-  onDriftPoints(deltaPts: number, _comboPts: number, _mult: number) {
-    if (!this.mission || this.mission.id !== "drift_master") return;
+  onDriftPoints(deltaPts: number, _comboPts: number, _mult: number, v: Vehicle) {
+    if (!this.mission || this.mission.id !== "drift_master" || activeMissionVehicle(this.mission.vehicle, this.g.vehicles.current) !== v) return;
+    if (v.mode !== "car" || v.isAir || v.isSea || v.airborne || !v.drifting || !Number.isFinite(deltaPts) || deltaPts <= 0) return;
     this.mission.driftTotal += deltaPts;
   }
 
@@ -913,9 +977,9 @@ export class GtaSandbox {
   }
 
   startMission(id: ActiveMission["id"]) {
-    this.stopMission(true);
     const g = this.g;
     if (this.inProtectedFlow()) { store.toast("请先结束当前地铁/轮渡/机场流程再开始 GTA 活动。", "warn", 3); return; }
+    this.stopMission(true);
     if (g.sys.fly?.active) g.sys.fly.forceExit();
     let title = "", reward = 2000, timer = 180;
     let vehKind: VehicleKind = "sports";
@@ -1015,7 +1079,7 @@ export class GtaSandbox {
     }
 
     this.mission = {
-      id, title, checkpoints, trackPts, idx: 1, timer, reward, rivals,
+      id, title, vehicle: v, checkpoints, trackPts, idx: 1, timer, reward, rivals,
       ...vis, navSyncedIdx: -1, driftTotal: 0, driftTarget: 3000,
     };
     // 陆地赛自动联动 GPS 路面光带导航，沿真实机动车道引导至检查点
@@ -1062,11 +1126,25 @@ export class GtaSandbox {
         t.flashMat.color.setHex(t.flashT > 0 ? (pulse ? 0xfff08a : 0x38f0ff) : 0x1b6e88);
       }
     }
-    if (this.displayCar && this.displayCar.parent?.visible) this.displayCar.rotation.y += dt * 0.65;
+    if (this.releaseShowroomReflection && cp.distanceToSquared(this.showroomPosition) > 180 * 180) {
+      this.releaseShowroomReflection();
+      this.releaseShowroomReflection = null;
+    }
+    if (this.displayCar?.parent?.visible) {
+      this.displayCar.rotation.y = (this.displayCar.rotation.y + dt * 0.37) % (Math.PI * 2);
+      this.displayContact?.rotation.set(-Math.PI / 2, this.displayCar.rotation.y, 0, "YXZ");
+      if (this.showroomLight) {
+        this.showroomLight.visible = cp.distanceToSquared(this.showroomPosition) <= 70 * 70;
+        if (this.showroomLight.visible && !this.releaseShowroomReflection) {
+          this.releaseShowroomReflection = lightDisplayCar(this.displayCar, g.renderer, this.displayCar.parent.rotation.y);
+        }
+      }
+    }
     if (!g.started) return;
 
     // 1) 超速触发初始通缉（仅在未被通缉时触发 1 星；正在逃避追击时全速逃跑绝不重置消星倒计时）
     const cur = g.vehicles.current;
+    if (cur) this.checkSpeedTraps(cur, dt);
     if (this.gtaMode && this.wanted === 0 && cur && !cur.isAir && !cur.isSea && Math.abs(cur.speed) * 3.6 > 125) {
       this.speedHeatT += dt;
       if (this.speedHeatT > 3.5) {
@@ -1181,9 +1259,15 @@ export class GtaSandbox {
     // 3) 活动检查点与 AI 竞速对手更新
     if (this.mission) {
       const m = this.mission;
+      const missionVehicle = activeMissionVehicle(m.vehicle, g.vehicles.current);
+      if (!missionVehicle) {
+        store.toast("赛事载具已离开或被更换，当前挑战已取消。", "warn", 3);
+        this.stopMission(true);
+        return;
+      }
       m.timer -= dt;
       if (m.id === "drift_master") {
-        const curV = g.vehicles.current;
+        const curV = m.vehicle;
         const total = Math.round(m.driftTotal);
         if (total >= m.driftTarget) {
           const speedBonus = m.timer > 20 ? 500 : 0;
@@ -1217,7 +1301,7 @@ export class GtaSandbox {
       const tgt = cpNode.pos;
       const isLast = m.idx === m.checkpoints.length - 1;
       const now = performance.now() / 1000;
-      const p = g.player.pos;
+      const p = missionVehicle.pos;
       const dist3 = m.id === "heli_tour" ? p.distanceTo(tgt) : Math.hypot(p.x - tgt.x, p.z - tgt.z);
       const hitR = m.id === "heli_tour" ? 22 : m.id === "boat_race" ? 19 : 14.5;
 

@@ -1,13 +1,13 @@
 ﻿<#
 .SYNOPSIS
-  XIALIFORNIA 厦利福尼亚 · 一键零卡顿宣传片生成脚本（Windows）
+  XIALIFORNIA 厦利福尼亚 · 一键宣传片生成脚本（Windows）
 .DESCRIPTION
   在新主机拉取仓库后直接运行即可：
   1. 自动检测 Node.js / Python / FFmpeg / Chrome 或 Edge；
-  2. 若缺少 frontend/public/data/ 地图包，自动从 GitHub Release v0.1.0 下载并解压；
+  2. 若缺少 6 个地图文件，自动从 GitHub Release v0.2.0 下载并补齐；
   3. 自动安装前端依赖并构建 frontend/dist，自动配置 Python venv（Pillow/numpy/scipy）；
-  4. 支持 frame-step（绝对零卡顿逐帧锁帧）与 realtime（高配 GPU 实时录屏）两种模式；
-  5. 输出 1080p 原片（docs/promo/Xialifornia-Promo-v0.1.mp4）与 <10MB 720p 分享版。
+  4. 支持 frame-step（固定模拟步长逐帧锁帧）与 realtime（高配 GPU 实时录屏）两种模式；
+  5. 按 frontend/package.json 版本输出 1080p 原片与 720p 分享版。
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File tools\promo\run_promo.ps1
   powershell -ExecutionPolicy Bypass -File tools\promo\run_promo.ps1 -Mode frame-step -Fps 60 -Quality ultra
@@ -23,6 +23,7 @@ param(
     [switch]$SkipBuild,
     [switch]$SkipSoundtrack,
     [switch]$Interactive,
+    [switch]$PrepareOnly,
     [switch]$CheckOnly
 )
 
@@ -35,7 +36,30 @@ $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $Frontend = Join-Path $Root "frontend"
 $DataDir = Join-Path $Frontend "public\data"
 $VenvPy = Join-Path $Root "tools\.venv\Scripts\python.exe"
-$ReleaseZipUrl = "https://github.com/6Yolo6/Xialifornia/releases/download/v0.1.0/Xialifornia-Playtest-v0.1.zip"
+$ReleaseZipUrl = "https://github.com/6Yolo6/Xialifornia/releases/download/v0.2.0/Xialifornia-Playtest-v0.2.zip"
+$ReleaseZipSha256 = "0c27eb8dcecbdb87555ba0cce69af9bac53bccc7b5e3197b74254b2e80b2caf9"
+$MapFiles = @("city.json", "height.bin", "landcover.bin", "roads.bin", "buildings.bin", "districts.bin")
+$MapAssets = @($MapFiles + "ground.jpg")
+$ScreenshotFiles = @(
+    "accept-03-ferry-sailing.jpg",
+    "accept-08-metro-cabin.jpg",
+    "model-xiangan-t1.jpg",
+    "upgrade-02-huandao-bikeway-golden.jpg",
+    "model-bagua.jpg",
+    "upgrade-09-health-trail-linhai.jpg",
+    "p1_p4_04_gta_sports_wanted.jpg",
+    "gta_heli_checkpoint.jpg",
+    "v0.3-towers.jpg",
+    "v0.3-baicheng.jpg",
+    "upgrade-12-sky-bikeway.jpg",
+    "v0.3-showroom.jpg",
+    "v0.3-skyline.jpg"
+)
+$PackageJson = Get-Content -LiteralPath (Join-Path $Frontend "package.json") -Raw | ConvertFrom-Json
+$PromoVersion = [string]$PackageJson.version
+if ($PromoVersion -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$') {
+    throw "frontend/package.json 中的版本号无效: $PromoVersion"
+}
 
 if ($Interactive) {
     Write-Host "============================================================" -ForegroundColor Cyan
@@ -69,7 +93,7 @@ $Npm = if ($env:OS -eq "Windows_NT") { "npm.cmd" } else { "npm" }
 
 Write-Host "============================================================" -ForegroundColor Cyan
 Write-Host "  XIALIFORNIA 厦利福尼亚 · 一键宣传片生成流水线" -ForegroundColor Yellow
-Write-Host "  模式: $Mode  |  帧率: ${Fps}fps  |  画质: $Quality" -ForegroundColor Cyan
+Write-Host "  版本: $PromoVersion  |  模式: $Mode  |  帧率: ${Fps}fps  |  画质: $Quality" -ForegroundColor Cyan
 Write-Host "============================================================" -ForegroundColor Cyan
 
 # 1. 基础工具检查
@@ -111,9 +135,27 @@ if ($CheckOnly) {
     exit 0
 }
 
-# 2. 若缺少地图数据包（.gitignore 忽略），自动从 GitHub Release v0.1.0 下载并解压
-if (-not (Test-Path (Join-Path $DataDir "city.json"))) {
-    Write-Host "`n[1/6] 未检测到 frontend/public/data/，正在从 GitHub Release 自动拉取地图数据包..." -ForegroundColor Green
+if ($Mode -eq "frame-step" -and -not (Select-String -LiteralPath (Join-Path $Frontend "src\game\Game.ts") -Pattern '\brenderFrame\s*\(' -Quiet)) {
+    throw "逐帧宣传片需要 frontend/src/game/Game.ts 提供公开 renderFrame(dtSeconds) 方法。"
+}
+
+$ScreenshotDir = Join-Path $Root "docs\screenshots"
+$MissingShots = @($ScreenshotFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $ScreenshotDir $_) -PathType Leaf) })
+if ($MissingShots.Count -gt 0) {
+    throw "宣传片缺少截图资源，请确认 git checkout 包含 docs/screenshots：$($MissingShots -join ', ')"
+}
+
+# 2. 地图数据目录被 .gitignore 忽略；从官方 v0.2.0 Release 补齐任一缺失文件
+$MissingData = @()
+foreach ($MapFile in $MapAssets) {
+    $MapPath = Join-Path $DataDir $MapFile
+    $MapItem = Get-Item -LiteralPath $MapPath -ErrorAction SilentlyContinue
+    if (-not $MapItem -or $MapItem.Length -eq 0) {
+        $MissingData += $MapFile
+    }
+}
+if ($MissingData.Count -gt 0) {
+    Write-Host "`n[1/6] 地图数据缺少 $($MissingData.Count) 个文件，正在从官方 v0.2.0 Release 补齐..." -ForegroundColor Green
     $TmpRoot = [System.IO.Path]::GetFullPath($env:TEMP)
     $TmpDir = Join-Path $TmpRoot ("xialifornia-promo-" + [guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Path $TmpDir | Out-Null
@@ -122,12 +164,29 @@ if (-not (Test-Path (Join-Path $DataDir "city.json"))) {
         $TmpExt = Join-Path $TmpDir "extract"
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         Invoke-WebRequest -Uri $ReleaseZipUrl -OutFile $TmpZip -UseBasicParsing
+        $ActualReleaseHash = (Get-FileHash -LiteralPath $TmpZip -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($ActualReleaseHash -ne $ReleaseZipSha256) { throw "Release v0.2.0 ZIP SHA256 不匹配: $ActualReleaseHash" }
         Expand-Archive -LiteralPath $TmpZip -DestinationPath $TmpExt
-        $FoundData = Get-ChildItem -LiteralPath $TmpExt -Directory -Recurse -Filter "data" |
-            Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName "city.json") } | Select-Object -First 1
-        if (-not $FoundData) { throw "下载的 Release 压缩包中未找到 data/city.json" }
+        $FoundCity = Get-ChildItem -LiteralPath $TmpExt -File -Recurse -Filter "city.json" | Select-Object -First 1
+        if (-not $FoundCity) { throw "下载的 Release 压缩包中未找到 city.json" }
+        $FoundData = $FoundCity.Directory.FullName
+        foreach ($MapFile in $MapAssets) {
+            $SourcePath = Join-Path $FoundData $MapFile
+            $SourceItem = Get-Item -LiteralPath $SourcePath -ErrorAction SilentlyContinue
+            if (-not $SourceItem -or $SourceItem.Length -eq 0) {
+                throw "Release v0.2.0 地图包缺少有效文件: $MapFile"
+            }
+        }
         New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
-        Get-ChildItem -LiteralPath $FoundData.FullName | Copy-Item -Destination $DataDir -Recurse -Force
+        foreach ($MapFile in $MissingData) {
+            Copy-Item -LiteralPath (Join-Path $FoundData $MapFile) -Destination (Join-Path $DataDir $MapFile) -Force
+        }
+        $StillMissing = @($MapAssets | Where-Object {
+            $MapPath = Join-Path $DataDir $_
+            $MapItem = Get-Item -LiteralPath $MapPath -ErrorAction SilentlyContinue
+            -not $MapItem -or $MapItem.Length -eq 0
+        })
+        if ($StillMissing.Count -gt 0) { throw "地图数据未能补齐: $($StillMissing -join ', ')" }
     } finally {
         # 仅删除本次创建、且位于系统临时目录内的独立目录。
         $ResolvedTmpDir = [System.IO.Path]::GetFullPath($TmpDir)
@@ -137,9 +196,9 @@ if (-not (Test-Path (Join-Path $DataDir "city.json"))) {
             Remove-Item -LiteralPath $ResolvedTmpDir -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
-    Write-Host "      已自动就绪地图数据包 -> $DataDir" -ForegroundColor Cyan
+    Write-Host "      已从 v0.2.0 自动补齐 $($MissingData -join ', ') -> $DataDir" -ForegroundColor Cyan
 } else {
-    Write-Host "`n[1/6] 地图数据包已就绪 ($DataDir)" -ForegroundColor DarkGreen
+    Write-Host "`n[1/6] 六个地图文件与地表纹理已就绪 ($DataDir)" -ForegroundColor DarkGreen
 }
 
 # 3. 前端依赖与生产构建
@@ -176,6 +235,11 @@ if ($LASTEXITCODE -ne 0) {
     if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
 }
 
+if ($PrepareOnly) {
+    Write-Host "地图、依赖和前端构建已就绪，未启动录制。" -ForegroundColor Green
+    exit 0
+}
+
 Push-Location $Root
 try {
     # 5. 实机录制 6 段 1080p 镜头
@@ -201,7 +265,7 @@ try {
 $OutDir = Join-Path $Root "docs\promo"
 Write-Host "`n============================================================" -ForegroundColor Green
 Write-Host "  全部完成！输出文件位于: $OutDir" -ForegroundColor Yellow
-Get-ChildItem (Join-Path $OutDir "*.mp4") | ForEach-Object {
+Get-ChildItem (Join-Path $OutDir "Xialifornia-Promo-v$PromoVersion*.mp4") | ForEach-Object {
     Write-Host ("  - {0} ({1:N2} MB)" -f $_.Name, ($_.Length / 1MB)) -ForegroundColor Cyan
 }
 Write-Host "============================================================" -ForegroundColor Green

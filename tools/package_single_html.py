@@ -12,7 +12,8 @@ ROOT = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = ROOT / "frontend"
 DIST_SINGLE = FRONTEND_DIR / "dist-single"
 RELEASE_DIR = ROOT / "release"
-OUT_HTML = RELEASE_DIR / "Xialifornia-Playtest-v0.2.html"
+VERSION = json.loads((FRONTEND_DIR / "package.json").read_text(encoding="utf-8"))["version"]
+OUT_HTML = RELEASE_DIR / f"Xialifornia-Playtest-v{VERSION}.html"
 
 MIME_MAP = {
     ".html": "text/html; charset=utf-8",

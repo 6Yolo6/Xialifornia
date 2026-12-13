@@ -158,8 +158,7 @@ class Geo {
       const ix = this.idx;
       for (let k = 0; k < tris.length; k++) {
         const t = tris[k], io = this.ic;
-        if (sg > 0) { ix[io] = base + t[0]; ix[io + 1] = base + t[2]; ix[io + 2] = base + t[1]; }
-        else { ix[io] = base + t[0]; ix[io + 1] = base + t[1]; ix[io + 2] = base + t[2]; }
+        ix[io] = base + t[0]; ix[io + 1] = base + t[2]; ix[io + 2] = base + t[1];
         this.ic = io + 3;
       }
     }
@@ -178,25 +177,73 @@ class Geo {
     const r0 = ew >= ed ? pt(-rx, ridgeH, 0) : pt(0, ridgeH, -Math.max(0.2, (ed - ew * 0.65) * 0.5));
     const r1 = ew >= ed ? pt(rx, ridgeH, 0) : pt(0, ridgeH, Math.max(0.2, (ed - ew * 0.65) * 0.5));
     if (ew >= ed) {
-      this.tri(c0, c1, r1, col); this.tri(c0, r1, r0, col);
-      this.tri(c2, c3, r0, col); this.tri(c2, r0, r1, col);
-      this.tri(c1, c2, r1, col);
-      this.tri(c3, c0, r0, col);
+      this.tri(c0, r1, c1, col); this.tri(c0, r0, r1, col);
+      this.tri(c2, r0, c3, col); this.tri(c2, r1, r0, col);
+      this.tri(c1, r1, c2, col);
+      this.tri(c3, r0, c0, col);
     } else {
-      this.tri(c1, c2, r1, col); this.tri(c1, r1, r0, col);
-      this.tri(c3, c0, r0, col); this.tri(c3, r0, r1, col);
-      this.tri(c0, c1, r0, col);
-      this.tri(c2, c3, r1, col);
+      this.tri(c1, r1, c2, col); this.tri(c1, r0, r1, col);
+      this.tri(c3, r0, c0, col); this.tri(c3, r1, r0, col);
+      this.tri(c0, r0, c1, col);
+      this.tri(c2, r1, c3, col);
     }
   }
-  out(tr: Transferable[]) {
+  private sortBlocks(originX: number, originZ: number, indices: Uint16Array | Uint32Array) {
+    const divisions = this.ic > 300000 ? 4 : 2;
+    const cells = new Uint8Array(this.ic / 3);
+    const blocks = Array.from({ length: divisions ** 2 }, () => ({ start: 0, count: 0, minX: Infinity, minY: Infinity, minZ: Infinity, maxX: -Infinity, maxY: -Infinity, maxZ: -Infinity }));
+    const scale = divisions / CH;
+    for (let offset = 0; offset < this.ic; offset += 3) {
+      const vertex = this.idx[offset] * 3;
+      const column = Math.min(divisions - 1, Math.max(0, Math.floor((this.p[vertex] - originX) * scale)));
+      const row = Math.min(divisions - 1, Math.max(0, Math.floor((this.p[vertex + 2] - originZ) * scale)));
+      const cell = row * divisions + column;
+      cells[offset / 3] = cell;
+      const block = blocks[cell];
+      block.count += 3;
+      for (let corner = offset; corner < offset + 3; corner++) {
+        const index = this.idx[corner] * 3;
+        block.minX = Math.min(block.minX, this.p[index]);
+        block.minY = Math.min(block.minY, this.p[index + 1]);
+        block.minZ = Math.min(block.minZ, this.p[index + 2]);
+        block.maxX = Math.max(block.maxX, this.p[index]);
+        block.maxY = Math.max(block.maxY, this.p[index + 1]);
+        block.maxZ = Math.max(block.maxZ, this.p[index + 2]);
+      }
+    }
+    let cursor = 0;
+    const positions = blocks.map((block) => {
+      block.start = cursor;
+      cursor += block.count;
+      return block.start;
+    });
+    for (let offset = 0; offset < this.ic; offset += 3) {
+      const cell = cells[offset / 3];
+      const target = positions[cell];
+      indices[target] = this.idx[offset];
+      indices[target + 1] = this.idx[offset + 1];
+      indices[target + 2] = this.idx[offset + 2];
+      positions[cell] += 3;
+    }
+    return blocks.filter((block) => block.count > 0);
+  }
+  out(tr: Transferable[], originX?: number, originZ?: number) {
     const v3 = this.vc * 3;
+    const normal = new Int8Array(v3);
+    const color = new Uint8ClampedArray(v3);
+    for (let component = 0; component < v3; component++) {
+      normal[component] = Math.round(this.n[component] * 127);
+      color[component] = this.c[component] * 255;
+    }
+    const index = this.vc < 65536 ? new Uint16Array(this.ic) : new Uint32Array(this.ic);
+    const blocks = this.ic >= 90000 && originX !== undefined && originZ !== undefined ? this.sortBlocks(originX, originZ, index) : null;
+    if (!blocks) index.set(this.idx.subarray(0, this.ic));
     const o = {
       position: this.p.slice(0, v3),
-      normal: this.n.slice(0, v3),
-      color: this.c.slice(0, v3),
+      normal,
+      color: new Uint8Array(color.buffer),
       fac: this.f.slice(0, v3),
-      index: this.idx.slice(0, this.ic),
+      index, blocks,
     };
     tr.push(o.position.buffer, o.normal.buffer, o.color.buffer, o.fac.buffer, o.index.buffer);
     return o;
@@ -661,10 +708,10 @@ function buildNear(ck: number, opt: { treeDensity: number; forest: boolean }) {
     }
   }
   const tr: Transferable[] = [];
-  const road = { position: new Float32Array(rp), uv: new Float32Array(ru), attr: new Float32Array(ra), index: new Uint32Array(ri) };
+  const road = { position: new Float32Array(rp), uv: new Float32Array(ru), attr: new Float32Array(ra), index: rp.length / 3 < 65536 ? new Uint16Array(ri) : new Uint32Array(ri) };
   const tArr = new Float32Array(trees), lArr = new Float32Array(lamps);
   tr.push(road.position.buffer, road.uv.buffer, road.attr.buffer, road.index.buffer, tArr.buffer, lArr.buffer);
-  return { msg: { road, bld: geo.out(tr), trees: tArr, lamps: lArr }, tr };
+  return { msg: { road, bld: geo.out(tr, x0, z0), trees: tArr, lamps: lArr }, tr };
 }
 
 function piers(geo: Geo, w: number, hw: number) {
