@@ -63,6 +63,7 @@ tools\.venv\Scripts\python.exe tools/promo/build_promo.py --fps 60 --lite
 ```powershell
 cd frontend
 npm install
+npm run prepare:map
 npm run dev
 ```
 
@@ -75,7 +76,11 @@ npm run build      # 先做 tsc 类型检查，再打包到 frontend/dist
 npm run preview    # http://127.0.0.1:4173/
 ```
 
-游戏运行需要 `frontend/public/data/` 下的地图数据包（约 22 MB，7 个文件）。全新克隆后可把试玩 ZIP 中的 `www/data/` 复制到 `frontend/public/data/`，也可以自行重建。
+游戏运行需要 `frontend/public/data/` 下的地图数据包（约 22 MB，7 个文件）。`npm run prepare:map` 在文件齐全时跳过下载，缺文件时会从 v0.3.0 试玩 ZIP 校验 SHA-256 后补齐。也可以手动复制 ZIP 中的 `www/data/` 或自行重建地图。
+
+### Vercel 部署
+
+Git 导入时将 Root Directory 保持为仓库根目录 `.`。根目录的 `vercel.json` 在 `frontend/` 安装锁定的依赖、准备地图并执行 `npm run build`，发布目录为 `frontend/dist`。首次构建需要能访问 GitHub Releases。
 
 ## 性能复测与打包
 
