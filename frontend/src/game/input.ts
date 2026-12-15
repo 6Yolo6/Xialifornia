@@ -8,25 +8,32 @@ export class Input {
   isTouch = false;
   private touches = new Map<number, { x: number; y: number }>();
   private pinchDist = 0;
+  private drag = false;
 
   constructor(private el: HTMLElement) {
     this.isTouch = typeof window !== "undefined" && (window.matchMedia?.("(pointer: coarse)").matches || (navigator.maxTouchPoints ?? 0) > 0);
     window.addEventListener("keydown", (e) => {
       const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+        if (e.code === "Escape") {
+          e.preventDefault();
+          (e.target as HTMLElement).blur?.();
+          if (!e.repeat) this.pressed.add(e.code);
+        }
+        return;
+      }
       if (["Tab", "Space", "KeyM", "Escape", "F2", "F3", "F4", "F6"].includes(e.code)) e.preventDefault();
       if (!e.repeat) this.pressed.add(e.code);
-      this.keys.add(e.code);
+      if (this.enabled) this.keys.add(e.code);
     });
     window.addEventListener("keyup", (e) => this.keys.delete(e.code));
-    window.addEventListener("blur", () => { this.keys.clear(); this.virtual.clear(); this.stickX = 0; this.stickY = 0; this.touches.clear(); this.pinchDist = 0; });
+    window.addEventListener("blur", () => this.clearHeld());
     el.addEventListener("mousedown", (e) => {
       if (this.isTouch || e.button !== 0) return;
       if (this.enabled && !this.locked) el.requestPointerLock?.();
     });
     document.addEventListener("pointerlockchange", () => { this.locked = document.pointerLockElement === el; });
 
-    let drag = false;
     el.addEventListener("pointerdown", (e) => {
       if (e.pointerType === "touch") {
         this.isTouch = true;
@@ -38,7 +45,7 @@ export class Input {
         }
         return;
       }
-      drag = true;
+      this.drag = true;
     });
     const endTouch = (e: PointerEvent) => {
       if (e.pointerType === "touch") {
@@ -46,7 +53,7 @@ export class Input {
         if (this.touches.size < 2) this.pinchDist = 0;
         return;
       }
-      drag = false;
+      this.drag = false;
     };
     window.addEventListener("pointerup", endTouch);
     window.addEventListener("pointercancel", endTouch);
@@ -69,8 +76,20 @@ export class Input {
         }
       }
     });
-    window.addEventListener("mousemove", (e) => { if (!this.isTouch && (this.locked || (drag && this.enabled))) { this.dx += e.movementX; this.dy += e.movementY; } });
-    el.addEventListener("wheel", (e) => { this.wheel += Math.sign(e.deltaY); }, { passive: true });
+    window.addEventListener("mousemove", (e) => { if (!this.isTouch && (this.locked || (this.drag && this.enabled))) { this.dx += e.movementX; this.dy += e.movementY; } });
+    el.addEventListener("wheel", (e) => { if (this.enabled) this.wheel += Math.sign(e.deltaY); }, { passive: true });
+  }
+  clearHeld() {
+    this.keys.clear();
+    this.virtual.clear();
+    this.stickX = 0;
+    this.stickY = 0;
+    this.touches.clear();
+    this.pinchDist = 0;
+    this.drag = false;
+    this.dx = 0;
+    this.dy = 0;
+    this.wheel = 0;
   }
   tap(code: string) { this.pressed.add(code); }
   setVirtual(code: string, down: boolean) { if (down) this.virtual.add(code); else this.virtual.delete(code); }

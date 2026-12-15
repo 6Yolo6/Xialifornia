@@ -23,6 +23,10 @@ import { Mode, WorldData } from "../world/WorldData";
 
 export interface Interactable { id: string; pos: THREE.Vector3; r: number; key: "KeyE" | "KeyF"; prompt: () => string | null; act: () => void; inVehicle?: boolean }
 export interface System { update(dt: number): void; name: string }
+type PanelId = NonNullable<ReturnType<typeof store.get>["panel"]>;
+// 阻塞型全屏/模态面板打开时暂停游戏模拟（车辆、车流、角色、时钟与环境音）；
+// weather / music / gta 为实时预览或侧边控制面板，保持后台 3D 渲染与模拟运行。
+const PAUSING_PANELS = new Set<PanelId>(["pause", "map", "jobs", "phone", "settings", "metro", "ferry", "airport"]);
 
 export class Game {
   renderer: THREE.WebGLRenderer; scene = new THREE.Scene(); camera = new THREE.PerspectiveCamera(58, 1, 0.75, 65000);
@@ -282,7 +286,18 @@ export class Game {
     };
     saveGame(d).then(() => { store.set({ hasSave: true }); if (!quiet) store.toast("进度已保存到本地 IndexedDB。", "good"); });
   }
-  togglePanel(p: NonNullable<ReturnType<typeof store.get>["panel"]>) { const cur = store.get().panel; store.set({ panel: cur === p ? null : p }); if (cur !== p) this.input.unlock(); }
+  isPanelPaused(panel = store.get().panel): boolean {
+    return panel !== null && PAUSING_PANELS.has(panel);
+  }
+  togglePanel(p: PanelId) {
+    const cur = store.get().panel;
+    const next = cur === p ? null : p;
+    store.set({ panel: next });
+    if (next) {
+      this.input.unlock();
+      if (PAUSING_PANELS.has(next)) this.input.clearHeld();
+    }
+  }
 
   // 辅助驾驶：沿导航路线自动行驶（也用于自动化验收）
   private autoDrive(): { throttle: number; steer: number } | null {
@@ -307,9 +322,16 @@ export class Game {
     if (this.nav.arrived && this.autopilot && !this.sys.jobs?.active) { this.autopilot = false; }
   }
 
-  private handleKeys() {
+  private handlePanelKeys() {
     const i = this.input, st = store.get();
-    if (i.hit("Escape")) { if (st.panel) store.set({ panel: null }); else { store.set({ panel: "pause" }); i.unlock(); } }
+    if (st.panel === "pause") {
+      if (i.hit("Escape")) store.set({ panel: null });
+      return;
+    }
+    if (i.hit("Escape")) {
+      if (st.panel) store.set({ panel: null });
+      else { store.set({ panel: "pause" }); i.unlock(); i.clearHeld(); }
+    }
     if (i.hit("KeyM")) this.togglePanel("map");
     if (i.hit("Tab")) this.togglePanel("jobs");
     if (i.hit("KeyP")) this.togglePanel("phone");
@@ -318,6 +340,10 @@ export class Game {
     if (i.hit("F6")) this.togglePanel("gta");
     if (i.hit("KeyK")) this.sys.music?.toggle();
     if (i.hit("KeyL")) this.sys.music?.next();
+  }
+
+  private handleGameplayKeys() {
+    const i = this.input, st = store.get();
     if (!i.enabled) return;
     if (i.hit("F4")) this.sys.fly?.toggle();
     if (i.hit("KeyG") && this.sys.airport?.guideKey?.()) { /* 机场室内引导由机场系统处理 */ } else if (i.hit("KeyG")) { this.autopilot = !this.autopilot; store.toast(this.autopilot ? (this.nav.dest ? "导航辅助驾驶已开启" : "请先在地图上选择目的地") : "导航辅助驾驶已关闭", "info", 2); }
@@ -356,35 +382,46 @@ export class Game {
     const now = performance.now(), elapsed = now - this.last, dt = Math.max(0, Math.min(0.05, fixedStep ?? elapsed / 1000));
     this.last = now;
     this.renderer.info.reset();
+    if (store.get().screen === "playing") this.handlePanelKeys();
     const st = store.get();
     const wasPaused = this.paused;
-    this.paused = st.screen !== "playing" || st.panel === "pause";
-    if (this.paused && !wasPaused) this.sys.audio?.update(0);
+    this.paused = st.screen !== "playing" || this.isPanelPaused(st.panel);
+    if (this.paused && !wasPaused) {
+      this.input.unlock();
+      this.input.clearHeld();
+      this.sys.audio?.update(0);
+    } else if (!this.paused && wasPaused) {
+      this.input.clearHeld();
+    }
     this.input.enabled = st.screen === "playing" && !st.panel;
     const p = this.player;
-    if (st.screen === "playing" && st.panel === "pause" && this.input.hit("Escape")) {
-      store.set({ panel: null });
-    } else if (!this.paused) {
-      this.handleKeys(); if (this.input.enabled || this.input.locked) p.look(dt);
+    if (!this.paused) {
+      this.handleGameplayKeys();
+      if (this.input.enabled || this.input.locked) p.look(dt);
       for (let k = 0; k < this.simSpeed; k++) {
         this.step(dt);
         if (k === 0 && this.simSpeed > 1) { this.input.pressed.clear(); this.input.wheel = 0; }
       }
-    } else if (st.screen === "menu") { p.camYaw += dt * 0.03; } // 主菜单缓慢环视
-    env.uTime.value += dt;
+    } else if (st.screen === "menu") {
+      p.camYaw += dt * 0.03; // 主菜单缓慢环视
+    } else if (st.screen === "playing" && this.nav.dest) {
+      this.nav.update(0);
+    }
+    const simDt = this.paused && st.screen === "playing" ? 0 : dt;
+    env.uTime.value += simDt;
     this.weather.paused = this.paused && st.screen === "playing";
-    this.weather.update(st.screen === "menu" ? 0 : dt * (this.paused ? 0 : this.simSpeed), this.camera.position);
+    this.weather.update(st.screen === "menu" ? 0 : simDt * this.simSpeed, this.camera.position);
     // 镜头
-    const cur = this.vehicles.current, dc = this.debugCam, cam = dc ? (this.camera.position.set(dc[0], dc[1], dc[2]), this.camera.lookAt(dc[3], dc[4], dc[5]), true) : this.sys.fly?.camera() || this.sys.director?.camera?.(dt);
+    const cur = this.vehicles.current, dc = this.debugCam, cam = dc ? (this.camera.position.set(dc[0], dc[1], dc[2]), this.camera.lookAt(dc[3], dc[4], dc[5]), true) : this.sys.fly?.camera() || this.sys.director?.camera?.(simDt);
     if (!cam) {
       if (cur) {
         const camBack = cur.isAir ? 9.5 : cur.isSea ? 6.2 : cur.mode === "car" ? 3.8 : 0.5;
         const camY = p.firstPerson ? (cur.isAir ? 1.75 : cur.kind === "van" || cur.kind === "suv" ? 1.62 : 1.25) : (cur.isAir ? 3.2 : 1.55);
         p.syncModel({ y: cur.mode === "bike" ? (cur.kind === "ebike" ? 0.32 : 0.42) : 0.1, ride: cur.mode === "bike", back: cur.mode === "bike" ? (cur.kind === "ebike" ? 0.32 : 0.24) : 0 });
         p.rig.root.visible = cur.mode === "bike" && !p.firstPerson;
-        p.updateCamera(dt, this.camTargetTmp.set(cur.pos.x, cur.pos.y + camY, cur.pos.z), Math.abs(cur.speed) > 1 || cur.isAir ? cur.yaw : null, camBack);
+        p.updateCamera(simDt, this.camTargetTmp.set(cur.pos.x, cur.pos.y + camY, cur.pos.z), Math.abs(cur.speed) > 1 || cur.isAir ? cur.yaw : null, camBack);
       }
-      else { p.syncModel(); p.updateCamera(dt, this.camTargetTmp.set(p.pos.x, p.pos.y + CONFIG.player.eye, p.pos.z), null); }
+      else { p.syncModel(); p.updateCamera(simDt, this.camTargetTmp.set(p.pos.x, p.pos.y + CONFIG.player.eye, p.pos.z), null); }
     }
     const cp = this.camera.position;
     const Q = QUALITY[this.quality];
@@ -404,18 +441,18 @@ export class Game {
     } else {
       env.uHeadOn.value = 0;
     }
-    this.terrain.update(cp); this.ocean.update(cp); this.sky.update(this.camera); this.chunks.update(cp, p.pos.x, p.pos.z); this.rain.update(dt, this.camera, this.weather.cur.rain);
-    this.vehicles.updateVfx(this.paused ? 0 : dt);
+    this.terrain.update(cp); this.ocean.update(cp); this.sky.update(this.camera); this.chunks.update(cp, p.pos.x, p.pos.z); this.rain.update(simDt, this.camera, this.weather.cur.rain);
+    this.vehicles.updateVfx(simDt);
     // 速度与氮气动态 FOV 拉伸（58° -> 69°），显著增强竞速沉浸感
     const targetFov = cur && !dc ? 58 + Math.min(6, Math.max(0, (Math.abs(cur.speed) - 18) / 40) * 6) + this.vehicles.boostFactor * 5.2 : 58;
-    if (Math.abs(this.camera.fov - targetFov) > 0.08) {
-      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 6.5);
+    if (Math.abs(this.camera.fov - targetFov) > 0.08 && simDt > 0) {
+      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, simDt * 6.5);
       this.camera.updateProjectionMatrix();
     }
     (this.scene.fog as THREE.FogExp2).color.copy(env.uFogColor.value); (this.scene.fog as THREE.FogExp2).density = env.uFogDensity.value;
     this.renderer.toneMappingExposure = this.weather.exposure;
     this.scene.environmentIntensity = 0.34 + (1 - this.weather.night) * 0.88 * (1 - this.weather.cur.overcast * 0.38);
-    this.skyEnv?.update(this.scene, dt, env.uSunDir.value, env.uSunColor.value, env.uAmbSky.value, env.uFogColor.value, this.weather.night, this.weather.cur.overcast);
+    this.skyEnv?.update(this.scene, simDt, env.uSunDir.value, env.uSunColor.value, env.uAmbSky.value, env.uFogColor.value, this.weather.night, this.weather.cur.overcast);
     updateNightMaterials(this.weather.night);
     if (this.composer) {
       if (this.bloomPass) {
