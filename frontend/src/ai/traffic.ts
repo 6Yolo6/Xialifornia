@@ -183,11 +183,14 @@ export class Traffic {
     ag.v += Math.max(-9.5 * dt, Math.min(2.8 * dt, lim - ag.v)); if (ag.v < 0) ag.v = 0; ag.t += ag.v * dt;
     if (ag.v < 0.35 && !ag.stop) {
       ag.stuckT += dt;
-      if (ag.stuckT > 7 && multi) {
+      const dPlayer = Math.hypot(ag.x - pp.x, ag.z - pp.z);
+      if (ag.stuckT > (dPlayer < 18 ? 2.5 : 5.5) && multi) {
         const nextLane = ag.lane ? 0 : 1;
-        if (this.isLaneClear(ag, nextLane, list)) { ag.lane = nextLane; ag.stuckT = 2; }
+        if (this.isLaneClear(ag, nextLane, list)) { ag.lane = nextLane; ag.stuckT = 1.0; }
       }
-      if (ag.stuckT > 14 && Math.hypot(ag.x - pp.x, ag.z - pp.z) > 55) { ag.alive = false; return; }
+      // 打破玩家与对向/斜向 AI 车辆长时间顶牛死锁（正常等红灯时 ag.stop=true 不计入 stuckT）
+      if (ag.stuckT > 5.5 && dPlayer < 18) { ag.alive = false; return; }
+      if (ag.stuckT > 14 && dPlayer > 55) { ag.alive = false; return; }
     } else {
       ag.stuckT = Math.max(0, ag.stuckT - dt * 2);
     }
@@ -292,9 +295,17 @@ export class Traffic {
         curX += nx * pen;
         curZ += nz * pen;
         res.hit = true;
-        // AI 车辆受撞击后立即急刹停稳并短暂让行
-        ag.v = 0;
-        ag.yieldT = Math.max(ag.yieldT, heavy ? 2.4 : 1.8);
+        // 区分追尾与迎面/侧撞：追尾时让前车顺势加速驶离避免与自动巡航死锁；迎面/侧撞仅在新冲击时短刹，不无限刷新卡死
+        const relAlongAg = (curX - ag.x) * ag.dx + (curZ - ag.z) * ag.dz;
+        const pushFwdAg = -(nx * ag.dx + nz * ag.dz);
+        const hitFromBehind = relAlongAg < -0.5 || pushFwdAg > 0.35;
+        if (hitFromBehind) {
+          ag.yieldT = 0;
+          ag.v = Math.max(ag.v, Math.min(ag.vmax, 4.8));
+        } else if (impact > 2.2 && ag.yieldT <= 0.25) {
+          ag.v = 0;
+          ag.yieldT = heavy ? 1.6 : 1.2;
+        }
         if (impact > bestImpact) {
           bestImpact = impact;
           res.nx = nx; res.nz = nz;

@@ -356,13 +356,15 @@ export class WorldData {
         const ax = nodes[a], az = nodes[a + 1], sx = nodes[b] - ax, sz = nodes[b + 1] - az, l2 = sx * sx + sz * sz || 1;
         const t = ((x - ax) * sx + (z - az) * sz) / l2;
         if (t < -0.04 || t > 1.04) continue;
-        const tc = Math.max(0, Math.min(1, t)), ex = x - ax - sx * tc, ez = z - az - sz * tc, lim = this.deckHalfWidth(w) + 1.0;
+        const tc = Math.max(0, Math.min(1, t)), ex = x - ax - sx * tc, ez = z - az - sz * tc;
+        const isTun = (fl & F.tunnel) !== 0;
+        const lim = isTun ? (this.wayWidth[w] / 16 + 0.55) : (this.deckHalfWidth(w) + 1.0);
         if (ex * ex + ez * ez > lim * lim) continue;
         const y = nodes[a + 2] + (nodes[b + 2] - nodes[a + 2]) * tc, dv = Math.abs(y - curY);
         if (dv < bd) {
           bd = dv; info.valid = true; info.y = y;
-          info.isTunnel = (fl & F.tunnel) !== 0;
-          info.isBridge = (fl & (F.bridge | F.deck)) !== 0 && !info.isTunnel;
+          info.isTunnel = isTun;
+          info.isBridge = (fl & (F.bridge | F.deck)) !== 0 && !isTun;
         }
       }
     }
@@ -380,9 +382,11 @@ export class WorldData {
     const prevInfo = this.deckInfoAt(prevX, prevZ, curY);
     if (!prevInfo.valid || Math.abs(prevInfo.y - curY) > 2.4) return res;
     const prevTerrain = this.heightAt(prevX, prevZ);
-    const inTunnel = prevInfo.isTunnel;
-    const onElevatedBridge = prevInfo.isBridge && (prevInfo.y - prevTerrain >= 0.9);
-    // 既不在高架桥上也不在隧道内，不启用护栏/洞壁约束
+    // 仅在车辆当前高度确实处于地下隧道内部（覆土 >= 1.2 m）或高架桥/栈桥上方（离地 >= 0.9 m）时启用约束，
+    // 避免平接洞口或匝道旁边的地面道路车辆被相邻结构误吸附锁死
+    const inTunnel = prevInfo.isTunnel && (prevTerrain - prevInfo.y >= 1.2) && (prevTerrain - curY >= 1.2);
+    const onElevatedBridge = prevInfo.isBridge && (prevInfo.y - prevTerrain >= 0.9) && (curY - prevTerrain >= 0.9);
+    // 既不在高架桥上也不在地下隧道内，不启用护栏/洞壁约束
     if (!inTunnel && !onElevatedBridge) return res;
 
     const useObb = yaw !== undefined && halfLen !== undefined && halfWid !== undefined;
@@ -433,7 +437,7 @@ export class WorldData {
     // 接地引坡出口或隧道洞口平接地面处，允许平滑驶出
     const nextT = this.heightAt(p.x, p.z);
     if (!inTunnel && Math.abs(nextT - curY) < 0.95) return res;
-    if (inTunnel && bestAtEnd && Math.abs(nextT - curY) < 1.35) return res;
+    if (inTunnel && (nextT - curY < 1.2 || (bestAtEnd && Math.abs(nextT - curY) < 1.8))) return res;
     if (bestWay < 0) {
       p.x = prevX; p.z = prevZ;
       res.hit = true;
