@@ -6,6 +6,30 @@ export const F = { bridge: 1, tunnel: 2, oneway: 4, car: 8, bike: 16, foot: 32, 
 export interface RoadHit { way: number; seg: number; t: number; x: number; y: number; z: number; dist: number; a: number; b: number; dx: number; dz: number }
 export interface Route { pts: Float32Array; length: number; nodes: number[]; ok: boolean; seconds: number }
 export interface Poi { n: string; c: string; x: number; z: number; d: string; s: string; k?: string; en?: string; cu?: string }
+export interface CollisionResult { hit: boolean; pushX: number; pushZ: number; nx: number; nz: number }
+export interface DeckConstrainResult { hit: boolean; tx: number; tz: number; nx: number; nz: number }
+
+interface PierBox { x: number; z: number; hw: number; hd: number; ca: number; sa: number; baseY: number; topY: number }
+interface HeroCore { x: number; z: number; r: number; topY: number }
+
+// 关键 3D 地标核心实体碰撞体（仅针对无 OSM 多边形或替换后需要实心核心的独立地标，半径保守不侵占周边道路）
+const HERO_CORES: HeroCore[] = [
+  { x: -1697, z: 8995, r: 16, topY: 300 },    // 世茂海峡大厦 A 塔
+  { x: -1591, z: 9104, r: 16, topY: 300 },    // 世茂海峡大厦 B 塔
+  { x: -2984, z: 5811, r: 18, topY: 340 },    // 厦门绿发新时代广场
+  { x: -3721, z: 7738, r: 15, topY: 45 },     // 鼓浪屿八卦楼
+  { x: -892, z: 8511, r: 7, topY: 35 },       // 南普陀寺万寿塔
+  { x: -170, z: -5290, r: 14, topY: 54 },     // 集美学村南薰楼
+  { x: 160, z: 9798, r: 16, topY: 22 },       // 胡里山炮台
+  { x: 7953, z: 5569, r: 36, topY: 45 },      // 厦门国际会展中心主馆核心
+  { x: -972, z: 8934, r: 18, topY: 55 },      // 厦大颂恩楼
+  { x: -3175, z: -13263, r: 28, topY: 48 },   // 厦门北站站房核心
+  { x: 1125, z: 5501, r: 20, topY: 38 },      // 厦门火车站南站房核心
+  { x: -3186, z: -6990, r: 12, topY: 56 },    // 园博苑杏林阁
+  { x: -2058, z: 3964, r: 8, topY: 45 },      // 狐尾山螺旋观景塔中柱
+  { x: 3237, z: 10383, r: 7, topY: 35 },      // 盼归塔核心
+  { x: 2892, z: 8696, r: 9, topY: 40 },       // 万石沧海螺旋塔中柱
+];
 
 const OX = -24576, OZ = -45056, CELL = 32, W = 1921;
 const TM = { a: 6378137, e2: 0.0066943799901413165 }; // WGS84
@@ -27,6 +51,12 @@ export class WorldData {
   private gScore!: Float32Array; private stamp!: Uint32Array; private came!: Int32Array; private gen = 0;
   private aHeapN = new Int32Array(16384); private aHeapF = new Float32Array(16384);
   private colCells = new Map<number, number[]>(); private colBuilt = new Map<number, number[]>();
+  private colPiers = new Map<number, PierBox[]>(); private colPierBuilt = new Map<number, number[]>();
+  private heroCells = new Map<number, HeroCore[]>();
+  private _seenIds = new Int32Array(256);
+  private _deckInfo = { valid: false, y: 0, isTunnel: false, isBridge: false };
+  private _obbOut = { nx: 0, nz: 0, pen: 0 };
+  private _probe = { x: 0, z: 0 };
   version = "";
 
   async load(onProgress: (msg: string, f: number) => void) {
@@ -51,6 +81,22 @@ export class WorldData {
     this.buildIndex();
     this.buildGraph();
     this.buildComponents();
+    this.buildHeroIndex();
+  }
+
+  private buildHeroIndex() {
+    this.heroCells.clear();
+    for (let i = 0; i < HERO_CORES.length; i++) {
+      const h = HERO_CORES[i];
+      const c0 = Math.floor((h.x - h.r - OX) / 64), c1 = Math.floor((h.x + h.r - OX) / 64);
+      const r0 = Math.floor((h.z - h.r - OZ) / 64), r1 = Math.floor((h.z + h.r - OZ) / 64);
+      for (let cz = r0; cz <= r1; cz++) for (let cx = c0; cx <= c1; cx++) {
+        const k = cz * 960 + cx;
+        let l = this.heroCells.get(k);
+        if (!l) { l = []; this.heroCells.set(k, l); }
+        l.push(h);
+      }
+    }
   }
 
   // ---------- 栅格查询
@@ -291,16 +337,61 @@ export class WorldData {
     return { onRoad: !!anyBest && anyD <= this.deckHalfWidth(anyBest.way) + 3.0, allowedHit: null, anyHit: anyBest, blockedWay };
   }
 
-  // 高架桥 / 空中健康步道 / 空中自行车道 两侧护栏物理碰撞约束：防止偏离方向穿出护栏或从空中坠落
-  constrainDeck(prevX: number, prevZ: number, p: { x: number; z: number }, curY: number, radius: number, mode: Mode): { hit: boolean; tx: number; tz: number } {
-    const prevDeck = this.deckAt(prevX, prevZ, curY);
+  // 查询指定位置所处的结构路面信息（区分高架/桥面与隧道），零分配写入 _deckInfo
+  private deckInfoAt(x: number, z: number, curY: number) {
+    const info = this._deckInfo;
+    info.valid = false; info.y = 0; info.isTunnel = false; info.isBridge = false;
+    const n = this.gN, cx0 = ((x - OX) / 128) | 0, cz0 = ((z - OZ) / 128) | 0;
+    const { nodes, wayStart, wayNodes } = this;
+    let bd = 1e9;
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const cx = cx0 + dx, cz = cz0 + dz;
+      if (cx < 0 || cz < 0 || cx >= n || cz >= n) continue;
+      const c = cz * n + cx;
+      for (let p = this.gStart[c]; p < this.gStart[c + 1]; p++) {
+        const item = this.gItems[p], w = item >>> 10;
+        const fl = this.wayFlags[w];
+        if (!(fl & (F.bridge | F.tunnel | F.deck))) continue;
+        const sg = item & 1023, a = wayNodes[wayStart[w] + sg] * 3, b = wayNodes[wayStart[w] + sg + 1] * 3;
+        const ax = nodes[a], az = nodes[a + 1], sx = nodes[b] - ax, sz = nodes[b + 1] - az, l2 = sx * sx + sz * sz || 1;
+        const t = ((x - ax) * sx + (z - az) * sz) / l2;
+        if (t < -0.04 || t > 1.04) continue;
+        const tc = Math.max(0, Math.min(1, t)), ex = x - ax - sx * tc, ez = z - az - sz * tc, lim = this.deckHalfWidth(w) + 1.0;
+        if (ex * ex + ez * ez > lim * lim) continue;
+        const y = nodes[a + 2] + (nodes[b + 2] - nodes[a + 2]) * tc, dv = Math.abs(y - curY);
+        if (dv < bd) {
+          bd = dv; info.valid = true; info.y = y;
+          info.isTunnel = (fl & F.tunnel) !== 0;
+          info.isBridge = (fl & (F.bridge | F.deck)) !== 0 && !info.isTunnel;
+        }
+      }
+    }
+    return info;
+  }
+
+  // 高架桥 / 空中健康步道 / 空中自行车道 / 隧道 两侧护栏与洞壁物理碰撞约束：
+  // 支持朝向投影（halfLen/halfWid），防止车头/车尾穿出护栏或隧道壁，同时在引坡/洞口平滑放行。
+  constrainDeck(
+    prevX: number, prevZ: number, p: { x: number; z: number }, curY: number, radius: number, mode: Mode,
+    yaw?: number, halfLen?: number, halfWid?: number, out?: DeckConstrainResult
+  ): DeckConstrainResult {
+    const res: DeckConstrainResult = out ?? { hit: false, tx: 0, tz: 0, nx: 0, nz: 0 };
+    res.hit = false; res.tx = 0; res.tz = 0; res.nx = 0; res.nz = 0;
+    const prevInfo = this.deckInfoAt(prevX, prevZ, curY);
+    if (!prevInfo.valid || Math.abs(prevInfo.y - curY) > 2.4) return res;
     const prevTerrain = this.heightAt(prevX, prevZ);
-    // 仅当当前确实位于高架/栈桥上（高于地面 > 0.9 m）时启用护栏边界保护
-    if (prevDeck === null || Math.abs(prevDeck - curY) > 2.2 || prevDeck - prevTerrain < 0.9) return { hit: false, tx: 0, tz: 0 };
-    // 若新位置仍在任意同层桥面有效内侧，或在接地引坡处（高差 < 0.95 m），直接放行
+    const inTunnel = prevInfo.isTunnel;
+    const onElevatedBridge = prevInfo.isBridge && (prevInfo.y - prevTerrain >= 0.9);
+    // 既不在高架桥上也不在隧道内，不启用护栏/洞壁约束
+    if (!inTunnel && !onElevatedBridge) return res;
+
+    const useObb = yaw !== undefined && halfLen !== undefined && halfWid !== undefined;
+    const fx = useObb ? Math.sin(yaw!) : 0, fz = useObb ? Math.cos(yaw!) : 1;
+    const rx = fz, rz = -fx;
+
     const n = this.gN, cx0 = ((p.x - OX) / 128) | 0, cz0 = ((p.z - OZ) / 128) | 0;
     const { nodes, wayStart, wayNodes } = this;
-    let bestWay = -1, bestOverflow = 1e9, bestPx = prevX, bestPz = prevZ, bestTx = 0, bestTz = 1, bestMaxD = 1;
+    let bestWay = -1, bestOverflow = 1e9, bestPx = prevX, bestPz = prevZ, bestTx = 0, bestTz = 1, bestMaxD = 1, bestAtEnd = false;
     for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
       const cx = cx0 + dx, cz = cz0 + dz;
       if (cx < 0 || cz < 0 || cx >= n || cz >= n) continue;
@@ -312,29 +403,51 @@ export class WorldData {
         if (mode === "car" && !(fl & F.car)) continue;
         const sg = item & 1023, a = wayNodes[wayStart[w] + sg] * 3, b = wayNodes[wayStart[w] + sg + 1] * 3;
         const ax = nodes[a], az = nodes[a + 1], sx = nodes[b] - ax, sz = nodes[b + 1] - az, l2 = sx * sx + sz * sz || 1;
-        const t = Math.max(0, Math.min(1, ((p.x - ax) * sx + (p.z - az) * sz) / l2));
+        const rawT = ((p.x - ax) * sx + (p.z - az) * sz) / l2;
+        const t = Math.max(0, Math.min(1, rawT));
         const px = ax + sx * t, pz = az + sz * t;
         const wy = nodes[a + 2] + (nodes[b + 2] - nodes[a + 2]) * t;
-        if (Math.abs(wy - curY) > 2.4) continue;
-        const hw = mode === "car" ? this.wayWidth[w] / 16 : this.deckHalfWidth(w);
-        const maxD = Math.max(0.45, hw - radius);
+        if (Math.abs(wy - curY) > 2.6) continue;
+        const l = Math.sqrt(l2), tx = sx / l, tz = sz / l;
+        const segTunnel = (fl & F.tunnel) !== 0;
+        const wallHw = segTunnel
+          ? (this.wayWidth[w] / 16 + 0.52)
+          : (mode === "car" ? this.wayWidth[w] / 16 + 0.06 : this.deckHalfWidth(w));
+        // 车辆外框沿护栏/洞壁法线的投影半宽，确保斜撞时车头/车尾不穿出护栏
+        let effR = radius;
+        if (useObb) {
+          const wnx = -tz, wnz = tx;
+          const proj = Math.abs(fx * wnx + fz * wnz) * halfLen! + Math.abs(rx * wnx + rz * wnz) * halfWid!;
+          effR = Math.max(radius, Math.min(proj, wallHw - 0.18));
+        }
+        const maxD = Math.max(0.25, wallHw - effR);
         const d = Math.hypot(p.x - px, p.z - pz);
-        if (d <= maxD + 0.05) return { hit: false, tx: 0, tz: 0 };
+        if (d <= maxD + 0.04) return res;
         const overflow = d - maxD;
         if (overflow < bestOverflow) {
           bestOverflow = overflow; bestWay = w; bestPx = px; bestPz = pz; bestMaxD = maxD;
-          const l = Math.sqrt(l2); bestTx = sx / l; bestTz = sz / l;
+          bestTx = tx; bestTz = tz; bestAtEnd = rawT < -0.01 || rawT > 1.01;
         }
       }
     }
-    // 如果新位置正好是接地坡道出口，允许平滑驶出高架
+    // 接地引坡出口或隧道洞口平接地面处，允许平滑驶出
     const nextT = this.heightAt(p.x, p.z);
-    if (Math.abs(nextT - curY) < 0.95) return { hit: false, tx: 0, tz: 0 };
-    if (bestWay < 0) { p.x = prevX; p.z = prevZ; return { hit: true, tx: 0, tz: 0 }; }
+    if (!inTunnel && Math.abs(nextT - curY) < 0.95) return res;
+    if (inTunnel && bestAtEnd && Math.abs(nextT - curY) < 1.35) return res;
+    if (bestWay < 0) {
+      p.x = prevX; p.z = prevZ;
+      res.hit = true;
+      return res;
+    }
     const ox = p.x - bestPx, oz = p.z - bestPz, ol = Math.hypot(ox, oz) || 1;
-    p.x = bestPx + (ox / ol) * bestMaxD;
-    p.z = bestPz + (oz / ol) * bestMaxD;
-    return { hit: true, tx: bestTx, tz: bestTz };
+    const outNx = ox / ol, outNz = oz / ol;
+    p.x = bestPx + outNx * bestMaxD;
+    p.z = bestPz + outNz * bestMaxD;
+    res.hit = true;
+    res.tx = bestTx; res.tz = bestTz;
+    // 指向桥面/隧道内侧的碰撞法线
+    res.nx = -outNx; res.nz = -outNz;
+    return res;
   }
 
   // 可站立表面：优先垂直距离 3 m 内的桥面/隧道，否则为地形
@@ -417,16 +530,26 @@ export class WorldData {
 
   wayLabel(way: number): string { return this.roadNames[this.wayName[way]] || ["高速公路", "快速路", "主干道", "次干道", "支路", "居住区道路", "内部道路", "步行街", "步行道", "自行车道", "土路", "铁路"][this.wayClass[way]]; }
 
-  // ---------- 建筑碰撞（按分块惰性建立 64 m 网格）
+  // ---------- 建筑与桥墩碰撞（按分块惰性建立 64 m 网格）
   private ensureCollision(ck: number) {
     if (ck < 0 || ck >= 900) return;
     const prev = this.colBuilt.get(ck);
-    if (prev) { this.colBuilt.delete(ck); this.colBuilt.set(ck, prev); return; }
+    if (prev) {
+      this.colBuilt.delete(ck); this.colBuilt.set(ck, prev);
+      const pp = this.colPierBuilt.get(ck);
+      if (pp) { this.colPierBuilt.delete(ck); this.colPierBuilt.set(ck, pp); }
+      return;
+    }
     if (this.colBuilt.size >= 18) {
       const oldest = this.colBuilt.keys().next().value!;
       const keys = this.colBuilt.get(oldest)!;
       this.colBuilt.delete(oldest);
       for (const k of keys) this.colCells.delete(k);
+      const pKeys = this.colPierBuilt.get(oldest);
+      if (pKeys) {
+        this.colPierBuilt.delete(oldest);
+        for (const k of pKeys) this.colPiers.delete(k);
+      }
     }
     const touched: number[] = [];
     this.colBuilt.set(ck, touched);
@@ -446,42 +569,290 @@ export class WorldData {
       const x = b.box[j * 7], z = b.box[j * 7 + 1], r = Math.hypot(b.box[j * 7 + 2], b.box[j * 7 + 3]) / 2;
       add(x - r, z - r, x + r, z + r, -(j + 1));
     }
+    // 惰性索引高架桥墩（与 chunk.worker.ts 中的桥墩几何完全一致），防止地面车辆穿模桥墩
+    const pierTouched: number[] = [];
+    this.colPierBuilt.set(ck, pierTouched);
+    const rChunkStart = this.roads.s.chunkStart;
+    if (rChunkStart && ck + 1 < rChunkStart.length) {
+      const { nodes, wayStart, wayNodes, wayClass, wayFlags, wayWidth } = this;
+      const addPier = (px: number, pz: number, hw: number, hd: number, ang: number, baseY: number, topY: number) => {
+        const pier: PierBox = { x: px, z: pz, hw, hd, ca: Math.cos(ang), sa: Math.sin(ang), baseY, topY };
+        const rad = Math.hypot(hw, hd) + 0.5;
+        for (let cz = Math.floor((pz - rad - OZ) / 64); cz <= Math.floor((pz + rad - OZ) / 64); cz++)
+          for (let cx = Math.floor((px - rad - OX) / 64); cx <= Math.floor((px + rad - OX) / 64); cx++) {
+            const k = cz * 960 + cx;
+            let l = this.colPiers.get(k);
+            if (!l) { l = []; this.colPiers.set(k, l); pierTouched.push(k); }
+            l.push(pier);
+          }
+      };
+      for (let w = rChunkStart[ck]; w < rChunkStart[ck + 1]; w++) {
+        const fl = wayFlags[w], cls = wayClass[w];
+        if (!(fl & (F.bridge | F.deck)) || (fl & F.tunnel)) continue;
+        const i0 = wayStart[w], i1 = wayStart[w + 1];
+        if (i1 - i0 < 2) continue;
+        if (cls <= 4) {
+          const hw = wayWidth[w] / 16;
+          let acc = 20;
+          for (let i = i0 + 1; i < i1; i++) {
+            const a = wayNodes[i - 1] * 3, p = wayNodes[i] * 3;
+            const qx = nodes[a], qz = nodes[a + 1], px = nodes[p], pz = nodes[p + 1], py = nodes[p + 2];
+            acc += Math.hypot(px - qx, pz - qz);
+            if (acc < 42) continue;
+            acc = 0;
+            const g = Math.max(this.heightAt(px, pz), -15);
+            if (py - g < 4.5) continue;
+            addPier(px, pz, Math.min(3.2, hw) * 0.5, 1.1, Math.atan2(-(px - qx), pz - qz), g - 1, py - 1.1);
+          }
+        } else if (cls === 7 || cls === 8 || cls === 9) {
+          const colHalf = cls === 9 ? 0.42 : 0.36;
+          let acc = 9;
+          for (let i = i0 + 1; i < i1; i++) {
+            const a = wayNodes[i - 1] * 3, p = wayNodes[i] * 3;
+            const qx = nodes[a], qz = nodes[a + 1], px = nodes[p], pz = nodes[p + 1], py = nodes[p + 2];
+            acc += Math.hypot(px - qx, pz - qz);
+            if (acc < 18) continue;
+            acc = 0;
+            const g = this.heightAt(px, pz);
+            const topY = py - (cls === 9 ? 0.66 : 0.52);
+            if (topY - g <= 0.75) continue;
+            addPier(px, pz, colHalf, colHalf, Math.atan2(px - qx, pz - qz), g - 1, topY);
+          }
+        }
+      }
+    }
   }
 
   // 道路以隧道 / 下穿通道形式从建筑底下穿过（如厦门北站站房下的岩通路）：通道范围内不做建筑碰撞
   inPassage(x: number, z: number): boolean { const h = this.nearestRoad(x, z, null, 18, (w) => !!(this.wayFlags[w] & F.tunnel)); return !!h && h.dist < this.wayWidth[h.way] / 16 + 1.5; }
 
-  // 将半径 r 的圆推出建筑轮廓；返回是否发生碰撞
-  collide(pos: { x: number; z: number }, r: number): boolean {
+  // 2D OBB vs OBB 分离轴检测（零堆分配），输出推离 A 的法线 (nx, nz) 与穿透深度 pen
+  private satObb(
+    ax: number, az: number, afx: number, afz: number, aHL: number, aHW: number,
+    bx: number, bz: number, bux: number, buz: number, bHW: number, bHD: number
+  ): boolean {
+    const arx = afz, arz = -afx;
+    const bvx = -buz, bvz = bux;
+    const dx = ax - bx, dz = az - bz;
+    let minPen = 1e9, bestNx = 0, bestNz = 0;
+    for (let k = 0; k < 4; k++) {
+      let ux: number, uz: number;
+      if (k === 0) { ux = afx; uz = afz; }
+      else if (k === 1) { ux = arx; uz = arz; }
+      else if (k === 2) { ux = bux; uz = buz; }
+      else { ux = bvx; uz = bvz; }
+      const dist = dx * ux + dz * uz;
+      const ra = Math.abs(afx * ux + afz * uz) * aHL + Math.abs(arx * ux + arz * uz) * aHW;
+      const rb = Math.abs(bux * ux + buz * uz) * bHW + Math.abs(bvx * ux + bvz * uz) * bHD;
+      const pen = ra + rb - Math.abs(dist);
+      if (pen <= 0) return false;
+      if (pen < minPen) {
+        minPen = pen;
+        const s = dist < 0 ? -1 : 1;
+        bestNx = ux * s; bestNz = uz * s;
+      }
+    }
+    this._obbOut.nx = bestNx; this._obbOut.nz = bestNz; this._obbOut.pen = minPen;
+    return true;
+  }
+
+  // 圆与多边形建筑的单次推离测试（零分配）
+  private pushCirclePoly(pos: { x: number; z: number }, r: number, i: number): boolean {
+    const b = this.bld.s, p0 = b.bStart[i], p1 = b.bStart[i + 1];
+    let inside = false, bd = 1e9, bx = 0, bz = 0;
+    for (let p = p0, q = p1 - 1; p < p1; q = p++) {
+      const x1 = b.ring[q * 2], z1 = b.ring[q * 2 + 1], x2 = b.ring[p * 2], z2 = b.ring[p * 2 + 1];
+      if (z1 > pos.z !== z2 > pos.z && pos.x < ((x2 - x1) * (pos.z - z1)) / (z2 - z1) + x1) inside = !inside;
+      const dx = x2 - x1, dz = z2 - z1, t = Math.max(0, Math.min(1, ((pos.x - x1) * dx + (pos.z - z1) * dz) / (dx * dx + dz * dz || 1)));
+      const qx = x1 + dx * t, qz = z1 + dz * t, d = Math.hypot(pos.x - qx, pos.z - qz);
+      if (d < bd) { bd = d; bx = qx; bz = qz; }
+    }
+    if (!inside && bd >= r) return false;
+    let nx = pos.x - bx, nz = pos.z - bz; const l2 = Math.hypot(nx, nz) || 1; nx /= l2; nz /= l2;
+    if (inside) { pos.x = bx - nx * r; pos.z = bz - nz * r; } else { pos.x = bx + nx * r; pos.z = bz + nz * r; }
+    return true;
+  }
+
+  // 将半径 r 的圆推出建筑、核心地标与桥墩轮廓（可选 curY 做 3D 高度过滤）；返回是否发生碰撞
+  collide(pos: { x: number; z: number }, r: number, curY?: number): boolean {
     const ccx = Math.floor((pos.x - OX) / 2048), ccz = Math.floor((pos.z - OZ) / 2048);
     for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if (ccx + dx >= 0 && ccx + dx < 30 && ccz + dz >= 0 && ccz + dz < 30) this.ensureCollision((ccz + dz) * 30 + ccx + dx);
-    const l = this.colCells.get(Math.floor((pos.z - OZ) / 64) * 960 + Math.floor((pos.x - OX) / 64));
-    if (!l) return false;
-    const b = this.bld.s; let hit = false;
-    for (const id of l) {
-      if (id < 0) {
-        const j = (-id - 1) * 7, a = b.box[j + 4], ux = Math.cos(a), uz = Math.sin(a), px = pos.x - b.box[j], pz = pos.z - b.box[j + 1];
-        const lu = px * ux + pz * uz, lv = -px * uz + pz * ux, hw = b.box[j + 2] / 2 + r, hd = b.box[j + 3] / 2 + r;
+    const cellKey = Math.floor((pos.z - OZ) / 64) * 960 + Math.floor((pos.x - OX) / 64);
+    const b = this.bld.s;
+    let hit = false;
+    const l = this.colCells.get(cellKey);
+    if (l) {
+      for (let idx = 0; idx < l.length; idx++) {
+        const id = l[idx];
+        if (id < 0) {
+          const j = (-id - 1) * 7;
+          if (curY !== undefined) {
+            const baseY = b.box[j + 6], topY = baseY + b.box[j + 5];
+            if (curY > topY + 0.35 || curY + 2.1 < baseY) continue;
+          }
+          const a = b.box[j + 4], ux = Math.cos(a), uz = Math.sin(a), px = pos.x - b.box[j], pz = pos.z - b.box[j + 1];
+          const lu = px * ux + pz * uz, lv = -px * uz + pz * ux, hw = b.box[j + 2] / 2 + r, hd = b.box[j + 3] / 2 + r;
+          if (Math.abs(lu) >= hw || Math.abs(lv) >= hd) continue;
+          const pu = hw - Math.abs(lu), pv = hd - Math.abs(lv);
+          if (pu < pv) { const s = Math.sign(lu) || 1; pos.x += ux * pu * s; pos.z += uz * pu * s; } else { const s = Math.sign(lv) || 1; pos.x += -uz * pv * s; pos.z += ux * pv * s; }
+          hit = true;
+        } else {
+          const i = id - 1;
+          if (curY !== undefined) {
+            const baseY = b.bBase[i], topY = baseY + b.bHeight[i];
+            if (curY > topY + 0.35 || curY + 2.1 < baseY) continue;
+          }
+          if (this.pushCirclePoly(pos, r, i)) hit = true;
+        }
+      }
+    }
+    // 核心 3D 地标碰撞（避免替换区 GLB 被穿模）
+    const hl = this.heroCells.get(cellKey);
+    if (hl) {
+      for (let idx = 0; idx < hl.length; idx++) {
+        const hc = hl[idx];
+        if (curY !== undefined && curY > hc.topY + 0.5) continue;
+        const dx = pos.x - hc.x, dz = pos.z - hc.z, lim = hc.r + r, d2 = dx * dx + dz * dz;
+        if (d2 >= lim * lim) continue;
+        const d = Math.sqrt(d2) || 1;
+        pos.x = hc.x + (dx / d) * lim;
+        pos.z = hc.z + (dz / d) * lim;
+        hit = true;
+      }
+    }
+    // 高架桥墩碰撞（仅在低于桥底高度时生效，桥上行驶不误碰）
+    const pl = this.colPiers.get(cellKey);
+    if (pl && curY !== undefined) {
+      for (let idx = 0; idx < pl.length; idx++) {
+        const pr = pl[idx];
+        if (curY >= pr.topY - 0.3 || curY + 2.0 < pr.baseY) continue;
+        const px = pos.x - pr.x, pz = pos.z - pr.z;
+        const lu = px * pr.ca + pz * pr.sa, lv = -px * pr.sa + pz * pr.ca;
+        const hw = pr.hw + r, hd = pr.hd + r;
         if (Math.abs(lu) >= hw || Math.abs(lv) >= hd) continue;
         const pu = hw - Math.abs(lu), pv = hd - Math.abs(lv);
-        if (pu < pv) { const s = Math.sign(lu) || 1; pos.x += ux * pu * s; pos.z += uz * pu * s; } else { const s = Math.sign(lv) || 1; pos.x += -uz * pv * s; pos.z += ux * pv * s; }
-        hit = true;
-      } else {
-        const i = id - 1, p0 = b.bStart[i], p1 = b.bStart[i + 1];
-        let inside = false, bd = 1e9, bx = 0, bz = 0;
-        for (let p = p0, q = p1 - 1; p < p1; q = p++) {
-          const x1 = b.ring[q * 2], z1 = b.ring[q * 2 + 1], x2 = b.ring[p * 2], z2 = b.ring[p * 2 + 1];
-          if (z1 > pos.z !== z2 > pos.z && pos.x < ((x2 - x1) * (pos.z - z1)) / (z2 - z1) + x1) inside = !inside;
-          const dx = x2 - x1, dz = z2 - z1, t = Math.max(0, Math.min(1, ((pos.x - x1) * dx + (pos.z - z1) * dz) / (dx * dx + dz * dz || 1)));
-          const qx = x1 + dx * t, qz = z1 + dz * t, d = Math.hypot(pos.x - qx, pos.z - qz);
-          if (d < bd) { bd = d; bx = qx; bz = qz; }
-        }
-        if (!inside && bd >= r) continue;
-        let nx = pos.x - bx, nz = pos.z - bz; const l2 = Math.hypot(nx, nz) || 1; nx /= l2; nz /= l2;
-        if (inside) { pos.x = bx - nx * r; pos.z = bz - nz * r; } else { pos.x = bx + nx * r; pos.z = bz + nz * r; }
+        if (pu < pv) { const s = Math.sign(lu) || 1; pos.x += pr.ca * pu * s; pos.z += pr.sa * pu * s; }
+        else { const s = Math.sign(lv) || 1; pos.x += -pr.sa * pv * s; pos.z += pr.ca * pv * s; }
         hit = true;
       }
     }
     return hit;
+  }
+
+  // 载具完整朝向包络碰撞（OBB vs 盒体建筑/桥墩 + 3 圆胶囊 vs 多边形建筑/地标核心），零分配
+  collideFootprint(
+    pos: { x: number; z: number }, yaw: number, halfLen: number, halfWid: number, curY: number, out: CollisionResult
+  ): boolean {
+    out.hit = false; out.pushX = 0; out.pushZ = 0; out.nx = 0; out.nz = 0;
+    const ccx = Math.floor((pos.x - OX) / 2048), ccz = Math.floor((pos.z - OZ) / 2048);
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if (ccx + dx >= 0 && ccx + dx < 30 && ccz + dz >= 0 && ccz + dz < 30) this.ensureCollision((ccz + dz) * 30 + ccx + dx);
+
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    const boundR = Math.hypot(halfLen, halfWid) + 0.3;
+    const capR = halfWid;
+    const capOff = Math.max(0, halfLen - capR);
+    const b = this.bld.s;
+    const startX = pos.x, startZ = pos.z;
+    let curX = startX, curZ = startZ;
+    let anyHit = false;
+    const probe = this._probe;
+
+    // 最多 2 轮迭代消解墙角双面夹挤
+    for (let pass = 0; pass < 2; pass++) {
+      let passHit = false;
+      let seenN = 0;
+      const c0 = Math.floor((curX - boundR - OX) / 64), c1 = Math.floor((curX + boundR - OX) / 64);
+      const r0 = Math.floor((curZ - boundR - OZ) / 64), r1 = Math.floor((curZ + boundR - OZ) / 64);
+      for (let cz = r0; cz <= r1; cz++) {
+        for (let cx = c0; cx <= c1; cx++) {
+          const cellKey = cz * 960 + cx;
+          const l = this.colCells.get(cellKey);
+          if (l) {
+            for (let idx = 0; idx < l.length; idx++) {
+              const id = l[idx];
+              let dup = false;
+              for (let s = 0; s < seenN; s++) if (this._seenIds[s] === id) { dup = true; break; }
+              if (dup) continue;
+              if (seenN < this._seenIds.length) this._seenIds[seenN++] = id;
+              if (id < 0) {
+                const j = (-id - 1) * 7;
+                const baseY = b.box[j + 6], topY = baseY + b.box[j + 5];
+                if (curY > topY + 0.35 || curY + 2.2 < baseY) continue;
+                const a = b.box[j + 4];
+                if (this.satObb(curX, curZ, fx, fz, halfLen, halfWid, b.box[j], b.box[j + 1], Math.cos(a), Math.sin(a), b.box[j + 2] * 0.5, b.box[j + 3] * 0.5)) {
+                  const p = this._obbOut.pen + 0.01;
+                  curX += this._obbOut.nx * p;
+                  curZ += this._obbOut.nz * p;
+                  passHit = true; anyHit = true;
+                }
+              } else {
+                const i = id - 1;
+                const baseY = b.bBase[i], topY = baseY + b.bHeight[i];
+                if (curY > topY + 0.35 || curY + 2.2 < baseY) continue;
+                // 3 圆胶囊（车头、车中、车尾）覆盖整个车长与车宽，防止车头/车尾插入多边形墙体
+                const kMax = capOff > 0.15 ? 3 : 1;
+                for (let k = 0; k < kMax; k++) {
+                  const off = k === 0 ? 0 : (k === 1 ? capOff : -capOff);
+                  const ox = curX + fx * off, oz = curZ + fz * off;
+                  probe.x = ox; probe.z = oz;
+                  if (this.pushCirclePoly(probe, capR, i)) {
+                    curX += probe.x - ox;
+                    curZ += probe.z - oz;
+                    passHit = true; anyHit = true;
+                  }
+                }
+              }
+            }
+          }
+          // 核心地标实体（3 圆胶囊测试）
+          const hl = this.heroCells.get(cellKey);
+          if (hl) {
+            for (let idx = 0; idx < hl.length; idx++) {
+              const hc = hl[idx];
+              if (curY > hc.topY + 0.5) continue;
+              const kMax = capOff > 0.15 ? 3 : 1;
+              for (let k = 0; k < kMax; k++) {
+                const off = k === 0 ? 0 : (k === 1 ? capOff : -capOff);
+                const ox = curX + fx * off, oz = curZ + fz * off;
+                const dx = ox - hc.x, dz = oz - hc.z, lim = hc.r + capR, d2 = dx * dx + dz * dz;
+                if (d2 >= lim * lim) continue;
+                const d = Math.sqrt(d2) || 1;
+                curX += (hc.x + (dx / d) * lim) - ox;
+                curZ += (hc.z + (dz / d) * lim) - oz;
+                passHit = true; anyHit = true;
+              }
+            }
+          }
+          // 高架桥墩 OBB 碰撞
+          const pl = this.colPiers.get(cellKey);
+          if (pl) {
+            for (let idx = 0; idx < pl.length; idx++) {
+              const pr = pl[idx];
+              if (curY >= pr.topY - 0.3 || curY + 2.2 < pr.baseY) continue;
+              if (this.satObb(curX, curZ, fx, fz, halfLen, halfWid, pr.x, pr.z, pr.ca, pr.sa, pr.hw, pr.hd)) {
+                const p = this._obbOut.pen + 0.01;
+                curX += this._obbOut.nx * p;
+                curZ += this._obbOut.nz * p;
+                passHit = true; anyHit = true;
+              }
+            }
+          }
+        }
+      }
+      if (!passHit) break;
+    }
+
+    if (anyHit) {
+      const px = curX - startX, pz = curZ - startZ;
+      const pl = Math.hypot(px, pz);
+      out.hit = true;
+      out.pushX = px;
+      out.pushZ = pz;
+      if (pl > 1e-5) {
+        out.nx = px / pl;
+        out.nz = pz / pl;
+      }
+    }
+    return anyHit;
   }
 }

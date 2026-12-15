@@ -18,6 +18,8 @@ export class Player {
   private coyoteT = 0; private jumpBufT = 0;
   private camDip = 0; private camDipVel = 0;
   private smoothDist = 6; private camLift = 0;
+  private _tmpP = { x: 0, z: 0 };
+  private _tmpQ = { x: 0, z: 0 };
   constructor(private g: Game) {
     g.scene.add(this.rig.root);
     cloneGlb("/models/vehicles/player_avatar.glb").then((model) => {
@@ -75,16 +77,39 @@ export class Player {
     const speed = Math.hypot(this.vx, this.vz);
     if (speed > 0.03) {
       const nx = this.pos.x + this.vx * dt, nz = this.pos.z + this.vz * dt;
-      const p = { x: nx, z: nz };
+      const p = this._tmpP;
+      p.x = nx; p.z = nz;
       const fl = g.floorAt(nx, nz, this.pos.y);
+      let hitObs = false;
       if (!fl || !fl.noCollide) {
-        const q = { x: nx, z: nz };
-        if (g.world.collide(q, P.radius) && !g.world.inPassage(nx, nz)) {
+        const q = this._tmpQ;
+        q.x = nx; q.z = nz;
+        if (g.world.collide(q, P.radius, this.pos.y) && !g.world.inPassage(nx, nz)) {
           p.x = q.x; p.z = q.z;
+          hitObs = true;
         }
       }
-      // 山海健康步道 / 空中自行车道 / 跨海大桥人行道 两侧护栏防坠落保护
-      if (!fl) g.world.constrainDeck(this.pos.x, this.pos.z, p, this.pos.y, P.radius + 0.12, "foot");
+      // 步行 vs 停放载具、共享单车停放架及 AI 社会车辆/骑手碰撞，防止徒步穿车
+      if (!fl || fl.id === "airport") {
+        if (g.vehicles.resolveFootCollision(p, this.pos.y, P.radius)) hitObs = true;
+        if (g.sys.traffic?.resolveFootCollision?.(p, this.pos.y, P.radius)) hitObs = true;
+      }
+      // 山海健康步道 / 空中自行车道 / 跨海大桥人行道 / 隧道 两侧护栏与洞壁防穿出保护
+      if (!fl) {
+        const rail = g.world.constrainDeck(this.pos.x, this.pos.z, p, this.pos.y, P.radius + 0.12, "foot");
+        if (rail.hit) hitObs = true;
+      }
+      if (hitObs) {
+        const px = p.x - nx, pz = p.z - nz, pl = Math.hypot(px, pz);
+        if (pl > 1e-4) {
+          const nrmX = px / pl, nrmZ = pz / pl;
+          const vn = this.vx * nrmX + this.vz * nrmZ;
+          if (vn < 0) {
+            this.vx -= nrmX * vn;
+            this.vz -= nrmZ * vn;
+          }
+        }
+      }
       // 陡坡限制：平滑允许台阶/缓坡，阻止翻越垂直陡壁
       const gy = g.groundAt(p.x, p.z, this.pos.y);
       if ((gy - this.pos.y < 1.35 && this.pos.y - gy < 2.8) || this.swimming || !this.grounded) {
@@ -96,6 +121,14 @@ export class Player {
       }
     } else {
       this.vx = 0; this.vz = 0;
+      // 静止站立时同样防止行驶中的社会车辆穿模穿过角色
+      if (!this.floor && g.sys.traffic?.resolveFootCollision) {
+        const p = this._tmpP;
+        p.x = this.pos.x; p.z = this.pos.z;
+        if (g.sys.traffic.resolveFootCollision(p, this.pos.y, P.radius)) {
+          this.pos.x = p.x; this.pos.z = p.z;
+        }
+      }
     }
     this.moving = speed;
     const fl = g.floorAt(this.pos.x, this.pos.z, this.pos.y); this.floor = fl;
