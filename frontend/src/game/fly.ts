@@ -10,6 +10,7 @@ import { fmtDist, store } from "./store";
 export class Fly {
   name = "fly"; active = false; pos = new THREE.Vector3(); vel = new THREE.Vector3(); tier = 1; speed = 0; alt = 0;
   private saved = { dist: 6, first: false }; private tip = "";
+  private camRoll = 0; private prevYaw = 0;
   constructor(private g: Game) {}
 
   // 当前不能起飞/瞬移的原因；可以则返回 null
@@ -36,7 +37,7 @@ export class Fly {
     if (!this.active) return;
     const p = this.g.player;
     this.active = false; p.locked = false; p.hidden = false; p.rig.root.visible = true;
-    p.camDist = this.saved.dist; p.firstPerson = this.saved.first; this.speed = 0;
+    p.camDist = this.saved.dist; p.firstPerson = this.saved.first; this.speed = 0; this.camRoll = 0;
     this.tip = "";
     store.set({ prompt: null });
   }
@@ -48,6 +49,7 @@ export class Fly {
     if (!this.leaveVehicle()) return false;
     this.saved = { dist: p.camDist, first: p.firstPerson };
     this.pos.copy(g.camera.position); this.pos.y += 4; this.vel.set(0, 0, 0);
+    this.camRoll = 0; this.prevYaw = p.camYaw;
     if (at) this.moveTo(at.x, at.z, at.alt);
     this.active = true; p.locked = true; p.hidden = true; p.rig.root.visible = false; g.autopilot = false; g.walkTarget = null;
     store.toast(`自由飞行已开启：WASD 飞行，鼠标转向，Space 上升 / C 下降，Shift 加速，滚轮或 1–${CONFIG.fly.tiers.length} 调速（最高 ${CONFIG.fly.maxAlt} m），F4 就地降落。`, "info", 8);
@@ -60,7 +62,7 @@ export class Fly {
   }
 
   // 落点解析：陆地上原地降落（推出建筑轮廓）；水面上吸附到最近的步行道路
-  landing(x: number, z: number): { x: number; z: number; moved: number; road: string } | null {
+  landing(x: number, z: number, depth = 0): { x: number; z: number; moved: number; road: string } | null {
     const w = this.g.world, sea = env.uSea.value;
     if (w.heightAt(x, z) < sea - 0.3) {
       const hit = w.snapRoad(x, z, "foot", CONFIG.fly.landSearch, (way) => !(w.wayFlags[way] & 0x103) /* 不落在桥面/隧道/高架 */);
@@ -68,14 +70,14 @@ export class Fly {
       return { x: hit.x, z: hit.z, moved: hit.dist, road: w.wayLabel(hit.way) };
     }
     const q = { x, z }; for (let k = 0; k < 4 && w.collide(q, 0.6); k++);
-    if (w.heightAt(q.x, q.z) < sea - 0.3) return this.landing(q.x + 1e-3, q.z);
+    if (depth < 2 && w.heightAt(q.x, q.z) < sea - 0.3) return this.landing(q.x + 1e-3, q.z, depth + 1);
     return { x: q.x, z: q.z, moved: Math.hypot(q.x - x, q.z - z), road: "" };
   }
   land(): boolean {
     if (!this.active) return false;
     const g = this.g, p = g.player, t = this.landing(this.pos.x, this.pos.z);
     if (!t) { store.toast(`下方是海面，${fmtDist(CONFIG.fly.landSearch)} 内没有可降落的陆地，请飞到陆地上空再按 F4。`, "warn"); return false; }
-    this.active = false; p.locked = false; p.hidden = false; p.rig.root.visible = true; p.camDist = this.saved.dist; p.firstPerson = this.saved.first; this.speed = 0;
+    this.active = false; p.locked = false; p.hidden = false; p.rig.root.visible = true; p.camDist = this.saved.dist; p.firstPerson = this.saved.first; this.speed = 0; this.camRoll = 0;
     p.teleport(t.x, t.z, undefined, p.camYaw); p.camPitch = 0.22;
     if (g.nav.dest) g.nav.plan();
     store.set({ prompt: null }); this.tip = "";
@@ -118,12 +120,29 @@ export class Fly {
     let tx = sy * cp * f - cy * s, ty = -sp * f + u, tz = cy * cp * f + sy * s; const l = Math.hypot(tx, ty, tz);
     const top = C.tiers[this.tier] * (on && (i.down("ShiftLeft") || i.down("ShiftRight")) ? C.boost : 1);
     if (l > 0) { tx = (tx / l) * top; ty = (ty / l) * top; tz = (tz / l) * top; }
-    const a = 1 - Math.exp(-dt * 5); this.vel.x += (tx - this.vel.x) * a; this.vel.y += (ty - this.vel.y) * a; this.vel.z += (tz - this.vel.z) * a;
+    const dampRate = l > 0 ? 6.8 : 4.2;
+    const a = 1 - Math.exp(-dt * dampRate); this.vel.x += (tx - this.vel.x) * a; this.vel.y += (ty - this.vel.y) * a; this.vel.z += (tz - this.vel.z) * a;
     this.pos.addScaledVector(this.vel, dt);
     const b = w.city.meta.bounds; this.pos.x = Math.max(b.minX + 50, Math.min(b.maxX - 50, this.pos.x)); this.pos.z = Math.max(b.minZ + 50, Math.min(b.maxZ - 50, this.pos.z));
-    const ground = Math.max(w.heightAt(this.pos.x, this.pos.z), env.uSea.value);
-    this.pos.y = Math.max(ground + C.minClear, Math.min(C.maxAlt, this.pos.y));
+    const deck = w.deckAt(this.pos.x, this.pos.z, this.pos.y);
+    const ground = Math.max(w.heightAt(this.pos.x, this.pos.z), deck !== null && deck <= this.pos.y + 3 ? deck : -1e9, env.uSea.value);
+    const minY = ground + C.minClear;
+    if (this.pos.y <= minY) {
+      this.pos.y = minY;
+      if (this.vel.y < 0) this.vel.y = 0;
+    } else if (this.pos.y > C.maxAlt) {
+      this.pos.y = C.maxAlt;
+      if (this.vel.y > 0) this.vel.y = 0;
+    }
     this.alt = this.pos.y - ground; this.speed = this.vel.length();
+    // 无人机横滚倾角：侧飞与转向时轻微压坡，松手平稳回正
+    let dyaw = p.camYaw - this.prevYaw;
+    dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw));
+    this.prevYaw = p.camYaw;
+    const yawRate = dt > 0.001 ? dyaw / dt : 0;
+    const speedK = Math.min(1, this.speed / Math.max(12, C.tiers[this.tier]));
+    const targetRoll = Math.max(-0.14, Math.min(0.14, -s * 0.075 - yawRate * 0.045 * speedK));
+    this.camRoll += (targetRoll - this.camRoll) * Math.min(1, dt * 6);
     p.pos.set(this.pos.x, ground, this.pos.z); p.yaw = p.camYaw; p.moving = 0;
     const tip = `自由飞行　${C.tiers[this.tier]} m/s（滚轮 / 1–${C.tiers.length} 调速，Shift ×${C.boost}）· Space 升 · C 降 · F4 就地降落 · M 地图瞬移`;
     if (tip !== this.tip || store.get().prompt !== tip) { this.tip = tip; store.set({ prompt: tip }); }
@@ -134,6 +153,7 @@ export class Fly {
     const p = this.g.player, cam = this.g.camera, cp = Math.cos(p.camPitch);
     p.rig.root.visible = false; cam.position.copy(this.pos);
     cam.lookAt(this.pos.x + Math.sin(p.camYaw) * cp * 10, this.pos.y - Math.sin(p.camPitch) * 10, this.pos.z + Math.cos(p.camYaw) * cp * 10);
+    if (Math.abs(this.camRoll) > 1e-4) cam.rotateZ(this.camRoll);
     return true;
   }
 }
