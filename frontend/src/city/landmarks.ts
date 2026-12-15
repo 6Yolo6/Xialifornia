@@ -224,12 +224,25 @@ export class Landmarks {
       list.push(poi);
     }
     for (const lm of city.landmarks) {
-      const y = Math.max(w.surfaceAt(lm.x, lm.z, 200), 1), grp = new THREE.Group(); grp.position.set(lm.x, y, lm.z); grp.visible = false;
+      let lx = lm.x, lz = lm.z;
+      const roadHit = w.nearestRoad(lx, lz, "car", 14);
+      if (roadHit) {
+        const lim = w.deckHalfWidth(roadHit.way) + 0.9;
+        if (roadHit.dist < lim) {
+          // 若地标锚点落在车行道内，沿道路法向微移至路侧净空区，避免图腾柱立在车流中央
+          const nx = -roadHit.dz, nz = roadHit.dx;
+          const side = (lx - roadHit.x) * nx + (lz - roadHit.z) * nz >= 0 ? 1 : -1;
+          const push = lim + 1.2;
+          lx = roadHit.x + nx * side * push;
+          lz = roadHit.z + nz * side * push;
+        }
+      }
+      const y = Math.max(w.surfaceAt(lx, lz, 200), 1), grp = new THREE.Group(); grp.position.set(lx, y, lz); grp.visible = false;
       const pm = new THREE.Mesh(sharedPoleGeo, pole);
       const gem = new THREE.Mesh(sharedGemGeo, gold); gem.position.y = 10.2;
       grp.add(pm, gem); root.add(grp);
-      this.signs.push({ grp, x: lm.x, z: lm.z, gem, title: lm.name, w: 7.5, h: 2, bg: "#0d2238", sub: `${DISTRICT_NAMES[lm.district] ?? ""} · ${lm.approx ? "近似定位" : "OSM 定位"}`, yOff: 8, board: null });
-      g.addInteract({ id: "lm:" + lm.key, pos: new THREE.Vector3(lm.x, y, lm.z), r: 16, key: "KeyF", prompt: () => `F ${this.visited.has(lm.key) ? "查看" : "到访打卡"}：${lm.name}`, act: () => this.visit(lm.key) });
+      this.signs.push({ grp, x: lx, z: lz, gem, title: lm.name, w: 7.5, h: 2, bg: "#0d2238", sub: `${DISTRICT_NAMES[lm.district] ?? ""} · ${lm.approx ? "近似定位" : "OSM 定位"}`, yOff: 8, board: null });
+      g.addInteract({ id: "lm:" + lm.key, pos: new THREE.Vector3(lx, y, lz), r: 16, key: "KeyF", prompt: () => `F ${this.visited.has(lm.key) ? "查看" : "到访打卡"}：${lm.name}`, act: () => this.visit(lm.key) });
     }
     for (const sp of city.spots) {
       const y = Math.max(w.surfaceAt(sp.x, sp.z, 200), 1), grp = new THREE.Group(), a = (sp.seawardAzimuth * Math.PI) / 180; grp.position.set(sp.x + Math.sin(a) * 6, y, sp.z - Math.cos(a) * 6); grp.rotation.y = Math.atan2(Math.sin(a), -Math.cos(a)) + Math.PI;
