@@ -92,12 +92,110 @@ function coastalSign(spot: SpotNode, world: Game["world"]) {
       .box(0x283e46, 0.24, 0.16, 0.22, offset, base + 0.2, 0)
       .box(0xb7afa0, 0.4, 0.46, 0.42, offset, base - 0.1, 0)
       .box(0xb67743, 0.34, 0.1, 0.2, offset, center - 0.86, 0);
+    // Flanking coastal granite planters with Xiamen bougainvillea (三角梅) accents
+    const px = offset + (offset < 0 ? -0.62 : 0.62);
+    frame.box(0xaba396, 0.72, 0.42, 0.56, px, base + 0.21, 0.04)
+      .box(0xc7bfb2, 0.78, 0.07, 0.62, px, base + 0.43, 0.04)
+      .box(0x2d6b2f, 0.58, 0.26, 0.44, px, base + 0.56, 0.04)
+      .box(0x3a8238, 0.44, 0.22, 0.36, px + (offset < 0 ? 0.06 : -0.06), base + 0.70, 0.06)
+      .box(0xd9266e, 0.24, 0.18, 0.22, px - 0.14, base + 0.78, 0.12)
+      .box(0xf03a7e, 0.22, 0.16, 0.20, px + 0.14, base + 0.82, -0.04)
+      .box(0xc41d62, 0.20, 0.16, 0.20, px, base + 0.88, 0.08);
   }
   const front = new THREE.PlaneGeometry(3.84, 1.44).translate(0, center, 0.085);
   const faces = mergeGeometries([front, front.clone().rotateY(Math.PI)]);
   board.add(new THREE.Mesh(frame.geometry(), MAT.solid()),
     new THREE.Mesh(faces, new THREE.MeshBasicMaterial({ map: coastalPanel(spot.name, spot.az) })));
   return board;
+}
+
+function buildTotemGeometry(height: number, radius: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  // Stepped coastal granite plinth
+  parts.push(new THREE.CylinderGeometry(radius * 2.2, radius * 2.7, 0.45, 8).translate(0, 0.225, 0));
+  parts.push(new THREE.CylinderGeometry(radius * 1.65, radius * 2.1, 0.22, 8).translate(0, 0.56, 0));
+  // Tapered architectural post
+  const shaftH = height - 0.75;
+  parts.push(new THREE.CylinderGeometry(radius * 0.72, radius * 1.08, shaftH, 8).translate(0, 0.67 + shaftH * 0.5, 0));
+  // Decorative bronze collar rings & lantern cradle
+  parts.push(new THREE.CylinderGeometry(radius * 1.45, radius * 1.45, 0.12, 8).translate(0, height * 0.62, 0));
+  parts.push(new THREE.CylinderGeometry(radius * 1.8, radius * 1.1, 0.24, 8).translate(0, height + 0.06, 0));
+  const merged = mergeGeometries(parts, false)!;
+  parts.forEach((p) => p.dispose());
+  merged.computeVertexNormals();
+  return merged;
+}
+
+function buildSailboatGeometry(): THREE.BufferGeometry {
+  const B = new Batch();
+  // Sculpted tapered sloop hull (stern at -Z, sharp bow at +Z)
+  const stations: [number, number, number, number][] = [
+    [-3.1, 0.68, 0.06, 0.72],
+    [-1.4, 1.02, -0.05, 0.76],
+    [ 0.6, 0.96, -0.06, 0.82],
+    [ 2.2, 0.52,  0.04, 0.90],
+    [ 3.4, 0.06,  0.22, 1.02],
+  ];
+  const hullPos: number[] = [];
+  const pushQuad = (a: number[], b: number[], c: number[], d: number[]) => {
+    hullPos.push(...a, ...b, ...c, ...a, ...c, ...d);
+  };
+  for (let i = 0; i < stations.length - 1; i++) {
+    const [z0, w0, k0, d0] = stations[i];
+    const [z1, w1, k1, d1] = stations[i + 1];
+    // Starboard & port hull sides + bottom chines + deck
+    pushQuad([0, k0, z0], [w0, d0, z0], [w1, d1, z1], [0, k1, z1]);
+    pushQuad([0, k0, z0], [0, k1, z1], [-w1, d1, z1], [-w0, d0, z0]);
+    pushQuad([-w0, d0, z0], [-w1, d1, z1], [w1, d1, z1], [w0, d0, z0]);
+  }
+  // Transom stern
+  const [zs, ws, ks, ds] = stations[0];
+  hullPos.push(0, ks, zs, -ws, ds, zs, ws, ds, zs);
+  const hullGeo = new THREE.BufferGeometry();
+  hullGeo.setAttribute("position", new THREE.Float32BufferAttribute(hullPos, 3));
+  hullGeo.computeVertexNormals();
+  B.geo(hullGeo, 0xf3f6f9);
+  hullGeo.dispose();
+
+  // Coastal navy sheerline accent, teak cockpit, coachroof & dark porthole band
+  B.box(0x165b9e, 1.94, 0.14, 3.8, 0, 0.68, -0.5)
+    .box(0xb88048, 1.42, 0.08, 2.2, 0, 0.80, -1.55)
+    .box(0xf7f9fc, 1.26, 0.42, 2.35, 0, 0.98, 0.35)
+    .box(0x162b40, 1.30, 0.16, 1.95, 0, 1.02, 0.35);
+  // Tapered aluminum mast, boom & spreader bar
+  B.cyl(0xdde4ec, 0.065, 8.2, 0, 4.9, 0.55, 6)
+    .box(0xc8d2dc, 0.08, 0.09, 3.6, 0, 1.75, -1.25)
+    .box(0xc8d2dc, 1.4, 0.05, 0.05, 0, 5.6, 0.55);
+
+  // Billowing cambered mainsail + jib headsail (double-sided)
+  const sailPos: number[] = [];
+  const addSail = (pts: [number, number, number][], camber: number) => {
+    // pts: [tack, clew, head] -> subdivide into 2x2 curved belly
+    const [p0, p1, p2] = pts;
+    const mid = (a: number[], b: number[], t = 0.5): [number, number, number] => [
+      a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t,
+    ];
+    const m01 = mid(p0, p1); m01[0] += camber * 0.7;
+    const m02 = mid(p0, p2); m02[0] += camber * 0.45;
+    const m12 = mid(p1, p2); m12[0] += camber;
+    const tris: [[number, number, number], [number, number, number], [number, number, number]][] = [
+      [p0, m01, m02], [m01, p1, m12], [m02, m01, m12], [m02, m12, p2],
+    ];
+    for (const [a, b, c] of tris) {
+      sailPos.push(...a, ...b, ...c, ...a, ...c, ...b);
+    }
+  };
+  addSail([[0, 1.82, 0.45], [0, 1.82, -2.95], [0, 8.65, 0.48]], 0.42);
+  addSail([[0, 1.70, 0.72], [0, 1.25, 3.25], [0, 7.65, 0.62]], 0.28);
+  const sailGeo = new THREE.BufferGeometry();
+  sailGeo.setAttribute("position", new THREE.Float32BufferAttribute(sailPos, 3));
+  sailGeo.computeVertexNormals();
+  B.geo(sailGeo, 0xfcfbf7);
+  sailGeo.dispose();
+
+  // Coral-orange coastal regatta pennant near masthead
+  B.box(0xe85838, 0.04, 0.48, 0.85, 0.14, 7.45, -0.05);
+  return B.geometry();
 }
 
 export class Landmarks {
@@ -108,11 +206,15 @@ export class Landmarks {
   private heroInFlight = 0;
   constructor(private g: Game) {
     try { for (const k of JSON.parse(localStorage.getItem("xl-visited") || "[]")) this.visited.add(k); } catch { /* ignore */ }
-    const city = g.world.city, w = g.world, root = new THREE.Group(), pole = M(0x2a3644), gold = M(0xffc83a, 0xb98200); g.scene.add(root);
-    const sharedPoleGeo = new THREE.BoxGeometry(0.3, 7, 0.3);
-    const sharedGemGeo = new THREE.OctahedronGeometry(0.7);
-    const sharedTrailPoleGeo = new THREE.BoxGeometry(0.18, 4.6, 0.18);
-    const sharedTrailGemGeo = new THREE.OctahedronGeometry(0.55);
+    const city = g.world.city, w = g.world, root = new THREE.Group(); g.scene.add(root);
+    const pole = new THREE.MeshStandardMaterial({ color: 0x384958, roughness: 0.42, metalness: 0.52 });
+    const gold = new THREE.MeshStandardMaterial({ color: 0xffcf48, emissive: 0xb97b00, emissiveIntensity: 0.55, roughness: 0.24, metalness: 0.78 });
+    const skybikeGem = new THREE.MeshStandardMaterial({ color: 0x2de5b8, emissive: 0x0e7c64, emissiveIntensity: 0.65, roughness: 0.24, metalness: 0.68 });
+    const trailGem = new THREE.MeshStandardMaterial({ color: 0xff9b42, emissive: 0xb84a16, emissiveIntensity: 0.65, roughness: 0.26, metalness: 0.65 });
+    const sharedPoleGeo = buildTotemGeometry(7.0, 0.17);
+    const sharedGemGeo = new THREE.OctahedronGeometry(0.62, 0);
+    const sharedTrailPoleGeo = buildTotemGeometry(4.6, 0.11);
+    const sharedTrailGemGeo = new THREE.OctahedronGeometry(0.48, 0);
     // 构建 256 m POI 空间哈希，将每 0.7s 的 2321 次线性扫描降至 ~10 次（提速 ~200x）
     for (const poi of city.pois) {
       if (poi.c === "landmark") continue;
@@ -123,7 +225,7 @@ export class Landmarks {
     }
     for (const lm of city.landmarks) {
       const y = Math.max(w.surfaceAt(lm.x, lm.z, 200), 1), grp = new THREE.Group(); grp.position.set(lm.x, y, lm.z); grp.visible = false;
-      const pm = new THREE.Mesh(sharedPoleGeo, pole); pm.position.y = 3.5;
+      const pm = new THREE.Mesh(sharedPoleGeo, pole);
       const gem = new THREE.Mesh(sharedGemGeo, gold); gem.position.y = 10.2;
       grp.add(pm, gem); root.add(grp);
       this.signs.push({ grp, x: lm.x, z: lm.z, gem, title: lm.name, w: 7.5, h: 2, bg: "#0d2238", sub: `${DISTRICT_NAMES[lm.district] ?? ""} · ${lm.approx ? "近似定位" : "OSM 定位"}`, yOff: 8, board: null });
@@ -144,18 +246,18 @@ export class Landmarks {
       const hit = w.nearestRoad(tr.x, tr.z, null, 18);
       const sx = hit ? tr.x - hit.dz * 1.45 : tr.x + 1.45, sz = hit ? tr.z + hit.dx * 1.45 : tr.z;
       const grp = new THREE.Group(); grp.position.set(sx, y, sz); grp.visible = false;
-      const pm = new THREE.Mesh(sharedTrailPoleGeo, pole); pm.position.y = 2.3;
-      const gem = new THREE.Mesh(sharedTrailGemGeo, tr.line === "skybike" ? M(0x28e0b5, 0x0e7c64) : M(0xff9b42, 0xb84a16)); gem.position.y = 7.4;
+      const pm = new THREE.Mesh(sharedTrailPoleGeo, pole);
+      const gem = new THREE.Mesh(sharedTrailGemGeo, tr.line === "skybike" ? skybikeGem : trailGem); gem.position.y = 7.4;
       grp.add(pm, gem); root.add(grp);
       this.signs.push({ grp, x: sx, z: sz, gem, title: tr.name, w: 6.4, h: 1.8, bg: tr.line === "skybike" ? "#0c4b3c" : "#8f2c1f", sub: `${tr.lineName} · 山海步道打卡点`, yOff: 5.5, board: null });
       g.addInteract({ id: tr.key, pos: new THREE.Vector3(tr.x, y, tr.z), r: 22, key: "KeyF", prompt: () => `F ${this.visited.has(tr.key) ? "查看" : "步道打卡"}：${tr.name}`, act: () => this.visitTrail(tr.key) });
     }
     this.loadHeroLandmarks(root);
     for (let k = 0; k < 8; k++) { const d = new DynLabel(6, 1.5, 384, "#122033", "#ffffff"); const mt = d.mesh.material as THREE.MeshBasicMaterial; mt.depthTest = false; mt.transparent = true; mt.opacity = 0.9; d.mesh.renderOrder = 20; d.mesh.visible = false; root.add(d.mesh); this.pool.push(d); }
-    // 近岸帆船：沿各观景点的向海方向布置（仅当该处确为水面）
-    const B = new Batch(); B.box(0xf4f6f8, 1.7, 0.7, 6, 0, 0.35, 0).box(0x1d6fb8, 1.72, 0.18, 6.02, 0, 0.6, 0).cyl(0xdfe4ea, 0.08, 7.5, 0, 4.2, 0.4, 6); const sail = new THREE.BufferGeometry(); sail.setAttribute("position", new THREE.Float32BufferAttribute([0, 1.2, 0.2, 0, 7.6, 0.3, 0, 1.2, -2.9, 0, 1.2, -2.9, 0, 7.6, 0.3, 0, 1.2, 0.2, 0, 1.4, 0.7, 0, 1.4, 2.6, 0, 6.4, 0.6, 0, 6.4, 0.6, 0, 1.4, 2.6, 0, 1.4, 0.7], 3)); sail.computeVertexNormals(); B.geo(sail, 0xffffff);
+    // 近岸帆船：沿各观景点的向海方向布置（仅当该处确为水面），雕塑船体 + 鼓风双帆单 DrawCall 实例化
+    const boatGeo = buildSailboatGeometry();
     for (const sp of city.spots) { const a = (sp.seawardAzimuth * Math.PI) / 180, dx = Math.sin(a), dz = -Math.cos(a); for (let k = 0; k < 4; k++) { const d = 260 + k * 170 + ((k * 97) % 60), lat = (k % 2 ? 1 : -1) * (120 + k * 90), x = sp.x + dx * d - dz * lat, z = sp.z + dz * d + dx * lat; if (w.heightAt(x, z) < -1.5) this.boatPos.push([x, z, a + k * 1.3, 0.6 + k * 0.13]); } }
-    this.boats = new THREE.InstancedMesh(B.geometry(), MAT.solid(), Math.max(1, this.boatPos.length)); this.boats.frustumCulled = false; this.boats.count = 0; root.add(this.boats);
+    this.boats = new THREE.InstancedMesh(boatGeo, MAT.solid(), Math.max(1, this.boatPos.length)); this.boats.frustumCulled = false; this.boats.count = 0; root.add(this.boats);
   }
   private async loadHeroLandmarks(root: THREE.Group) {
     try {

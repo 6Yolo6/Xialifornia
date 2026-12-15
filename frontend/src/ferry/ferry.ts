@@ -6,7 +6,7 @@ import { CONFIG } from "../game/config";
 import { env } from "../game/env";
 import { fmtTime, store } from "../game/store";
 import { cut, hm, Ride, say } from "../game/kit";
-import { box, label, M, makeFerry } from "../characters/models";
+import { bakeStaticGroup, box, cyl, label, makeFerry } from "../characters/models";
 import { upgradeGroup } from "../city/assets";
 
 export interface Dep { h: number; t: string; note?: string; simulated: boolean }
@@ -22,9 +22,24 @@ export class Ferry {
     for (const r of f.routes) { const n = r.pts.length, cum = new Float32Array(n); for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + Math.hypot(r.pts[i][0] - r.pts[i - 1][0], r.pts[i][1] - r.pts[i - 1][1]); this.routes.push({ r, cum, len: cum[n - 1] }); }
     this.routes.forEach((rg, k) => { const boat = makeFerry(); boat.visible = false; g.scene.add(boat); this.amb.push({ rg, boat, s: rg.len * ((k * 0.37) % 1), dir: k % 2 ? 1 : -1, wait: 0, upgraded: false }); });
     this.myBoat.visible = false; g.scene.add(this.myBoat);
+    const termWall = new THREE.MeshStandardMaterial({ color: 0xf1ede2, roughness: 0.72, metalness: 0.04 });
+    const termRoof = new THREE.MeshStandardMaterial({ color: 0x164f92, roughness: 0.34, metalness: 0.28 });
+    const termGlass = new THREE.MeshStandardMaterial({ color: 0x163854, roughness: 0.16, metalness: 0.35, transparent: true, opacity: 0.78 });
+    const termWood = new THREE.MeshStandardMaterial({ color: 0x8f5f35, roughness: 0.62, metalness: 0.05 });
+    const termStone = new THREE.MeshStandardMaterial({ color: 0xb0a99c, roughness: 0.85, metalness: 0.02 });
+    const termTrim = new THREE.MeshStandardMaterial({ color: 0xdce4ec, roughness: 0.28, metalness: 0.65 });
     for (const t of f.terminals) {
       const p = this.landNear(t.x, t.z), y = g.world.heightAt(p[0], p[1]), grp = new THREE.Group(); grp.position.set(p[0], y, p[1]); grp.visible = false;
-      grp.add(box(9, 3.6, 5, M(0xf1ede2), 0, 1.8, 0), box(10, 0.4, 6, M(0x1c5fa8), 0, 3.8, 0));
+      // Granite plinth, glass waiting hall, warm teak columns & cantilevered coastal wave roof
+      grp.add(box(10.6, 0.32, 6.4, termStone, 0, 0.16, 0));
+      grp.add(box(8.8, 3.3, 4.6, termWall, 0, 1.95, -0.2));
+      grp.add(box(7.2, 2.2, 4.72, termGlass, 0, 1.85, -0.2));
+      for (const sx of [-4.2, -1.6, 1.6, 4.2]) grp.add(cyl(0.14, 3.6, termWood, sx, 2.0, 2.55, 8));
+      const roof = box(11.2, 0.34, 6.8, termRoof, 0, 3.92, 0.1); roof.rotation.x = -0.05; grp.add(roof);
+      grp.add(box(11.3, 0.10, 6.9, termTrim, 0, 3.74, 0.1));
+      // Mooring bollards flanking pier entrance
+      for (const sx of [-4.8, 4.8]) grp.add(cyl(0.16, 0.65, termTrim, sx, 0.55, 2.9, 8));
+      bakeStaticGroup(grp);
       g.scene.add(grp);
       this.terminals.push({ grp, x: p[0], z: p[1], name: t.name, board: null });
       g.addInteract({ id: "ferryT:" + t.name, pos: new THREE.Vector3(p[0], y, p[1]), r: 16, key: "KeyE", prompt: () => `E 购票 / 查看船班（${t.name}）${g.weather.ferrySuspended ? "　⚠ 大风停航" : ""}`, act: () => { this.at = t.name; store.set({ panel: "ferry" }); g.input.unlock(); } });

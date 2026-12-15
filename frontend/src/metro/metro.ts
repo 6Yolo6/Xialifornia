@@ -6,7 +6,7 @@ import type { Game } from "../game/Game";
 import { CONFIG } from "../game/config";
 import { store } from "../game/store";
 import { cut, DynLabel, Frame, rectFloor, RectFloor, Ride, rnd, say } from "../game/kit";
-import { box, label, M, makePerson, makeTrainCar, poseSit } from "../characters/models";
+import { bakeStaticGroup, box, cyl, label, M, makePerson, makeTrainCar, poseSit } from "../characters/models";
 import { cloneGlb } from "../city/assets";
 
 export interface St { name: string; x: number; z: number; s: number; y: number; open: boolean; sim: boolean }
@@ -106,8 +106,16 @@ export class Metro {
     h.add(box(H.back - H.edge, 0.3, L, tile, (H.back + H.edge) / 2, -0.15, 0), box(5.2, 0.3, L, dark, -0.75, -1.25, 0), box(26, 0.3, L, M(0xeef1f4), 8.5, 4.75, 0));
     h.add(box(0.3, 6.2, L, wall, H.back + 0.15, 1.8, 0), box(0.3, 6.2, L, dark, -3.4, 1.8, 0), box(25, 6.2, 0.3, wall, 8.8, 1.8, H.z0), box(25, 6.2, 0.3, wall, 8.8, 1.8, H.z1));
     h.add(box(0.5, 0.06, L, M(0xf2c230), H.edge + 0.6, 0.01, 0));
-    h.add(box(0.08, 2.3, L, M(0x9fd0e8, 0, { transparent: true, opacity: 0.22 }), H.edge, 1.15, 0), box(0.3, 0.45, L, this.stripe, H.edge, 2.55, 0));
-    for (let z = H.z0 + 8; z < H.z1; z += 12) { h.add(box(0.7, 4.6, 0.7, wall, 6, 2.3, z)); h.add(box(1.2, 0.08, 9, M(0xffffff, 0xfff4dc), 4, 4.55, z)); h.add(box(1.2, 0.08, 9, M(0xffffff, 0xfff4dc), 15, 4.55, z)); }
+    // Platform screen doors (PSD) with glass panels & aluminum mullions
+    h.add(box(0.08, 2.3, L, M(0x9fd0e8, 0, { transparent: true, opacity: 0.24 }), H.edge, 1.15, 0), box(0.3, 0.45, L, this.stripe, H.edge, 2.55, 0));
+    const psdMetal = M(0xc4cbd4);
+    for (let z = H.z0 + 4; z <= H.z1 - 4; z += 4.8) h.add(box(0.14, 2.4, 0.14, psdMetal, H.edge, 1.2, z));
+    for (let z = H.z0 + 8; z < H.z1; z += 12) {
+      h.add(box(0.7, 4.6, 0.7, wall, 6, 2.3, z));
+      h.add(box(0.76, 0.14, 0.76, this.stripe, 6, 3.85, z));
+      h.add(box(1.2, 0.08, 9, M(0xffffff, 0xfff4dc), 4, 4.55, z));
+      h.add(box(1.2, 0.08, 9, M(0xffffff, 0xfff4dc), 15, 4.55, z));
+    }
     for (let z = -7; z <= 7; z += 1.4) h.add(box(0.9, 1.0, 0.28, M(0x8d96a3), H.gate, 0.5, z));
     for (const sz of [-1, 1]) h.add(box(0.08, 1.15, H.z1 - 7.7, M(0xaab2bd), H.gate, 0.58, sz * (7.7 + (H.z1 - 7.7) / 2)));
     const gl = label("闸机 · 刷卡/扫码进出站", 9, 0.8, { bg: "#143a5c" }); gl.position.set(H.gate, 3.2, 0); gl.rotation.y = Math.PI / 2; h.add(gl); const gl2 = gl.clone(); gl2.rotation.y = -Math.PI / 2; h.add(gl2);
@@ -126,12 +134,32 @@ export class Metro {
     this.shroud.visible = false; this.g.scene.add(this.shroud);
   }
   private buildSurface() {
-    const w = this.g.world, pole = M(0x2a3644);
+    const w = this.g.world;
+    const pole = new THREE.MeshStandardMaterial({ color: 0x2c3948, roughness: 0.36, metalness: 0.58 });
+    const canopyMat = new THREE.MeshStandardMaterial({ color: 0x3f4c5c, roughness: 0.32, metalness: 0.52 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x8cc2dc, roughness: 0.14, metalness: 0.15, transparent: true, opacity: 0.46 });
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0xb6b2a8, roughness: 0.84, metalness: 0.04 });
+    const stairMat = new THREE.MeshStandardMaterial({ color: 0x20262e, roughness: 0.88, metalness: 0.04 });
+    const amtrRed = new THREE.MeshStandardMaterial({ color: 0xd92d26, emissive: 0x6e120f, emissiveIntensity: 0.45, roughness: 0.30, metalness: 0.25 });
     for (const [name, e] of this.stationIndex) {
       const y = Math.max(w.heightAt(e.x, e.z), 1), grp = new THREE.Group(); grp.position.set(e.x, y, e.z);
       const cols = this.ext.filter((l) => e.lines.includes(l.ref));
-      grp.add(box(0.35, 6.5, 0.35, pole, 0, 3.25, 0)); cols.forEach((l, i) => grp.add(box(1.5, 0.5, 1.5, M(new THREE.Color(l.colour).getHex(), new THREE.Color(l.colour).multiplyScalar(0.35).getHex()), 0, 6.8 + i * 0.55, 0)));
-      grp.add(box(5, 0.25, 3.4, M(0x4a5564), 0, 3.0, -3.2), box(0.2, 3, 0.2, pole, -2.3, 1.5, -4.7), box(0.2, 3, 0.2, pole, 2.3, 1.5, -4.7), box(4.6, 0.12, 3, M(0x20262e), 0, 0.06, -3.2));
+      // Xiamen Metro (AMTR) station totem pylon with red emblem & line-color badges
+      grp.add(box(0.56, 0.35, 0.56, stoneMat, 0, 0.18, 0));
+      grp.add(cyl(0.18, 6.4, pole, 0, 3.4, 0, 8));
+      grp.add(box(0.52, 0.52, 0.52, amtrRed, 0, 6.45, 0));
+      cols.forEach((l, i) => grp.add(box(1.5, 0.46, 1.5, M(new THREE.Color(l.colour).getHex(), new THREE.Color(l.colour).multiplyScalar(0.35).getHex()), 0, 6.95 + i * 0.52, 0)));
+      // Modern cantilevered glass-and-steel station entrance shelter
+      const roof = box(5.4, 0.22, 3.8, canopyMat, 0, 3.12, -3.2); roof.rotation.x = 0.06; grp.add(roof);
+      grp.add(box(5.1, 0.08, 3.5, glassMat, 0, 2.98, -3.2));
+      for (const sx of [-2.4, 2.4]) {
+        grp.add(cyl(0.10, 3.05, pole, sx, 1.55, -4.8, 8));
+        grp.add(cyl(0.10, 2.95, pole, sx, 1.50, -1.7, 8));
+        grp.add(box(0.08, 1.15, 3.2, glassMat, sx, 0.72, -3.25));
+      }
+      grp.add(box(5.0, 0.24, 3.4, stoneMat, 0, 0.12, -3.2));
+      grp.add(box(4.4, 0.14, 2.8, stairMat, 0, 0.24, -3.2));
+      bakeStaticGroup(grp);
       grp.visible = false;
       this.surface.add(grp);
       this.stationNodes.push({ obj: grp, x: e.x, z: e.z, title: name, bg: e.ext ? "#5b4a1a" : "#0d2238", sub: (e.ext ? "模拟情景 · " : "地铁 Metro · ") + e.lines.join("/") + " 号线", yOff: 5.2, dual: true, boards: null });
