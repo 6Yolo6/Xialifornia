@@ -8,6 +8,11 @@ varying vec3 vDir;
 uniform vec3 uCam; uniform float uSteps;
 ${ENV_PARS}
 float hash21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float hgPhase(float cosTheta, float g) {
+  float g2 = g * g;
+  float denom = max(1.0 + g2 - 2.0 * g * cosTheta, 0.015);
+  return (1.0 - g2) / (4.0 * 3.14159265 * powS(denom, 1.5));
+}
 float cloudJitter(uvec2 pixel) {
   uint seed = pixel.x | (pixel.y << 16u);
   seed = (seed ^ (seed >> 16u)) * 0x7feb352du;
@@ -45,10 +50,11 @@ void main() {
       col += vec3(0.85, 0.9, 1.0) * (smoothstep(0.99988, 0.99993, cm) * 1.4 + powS(cm, 4000.0) * 0.12) * illum * moonVisibility * (1.0 - uHaze.y * 0.8);
     }
   }
-  // 太阳圆盘
-  vec3 warm = mix(vec3(1.0, 0.30, 0.08), vec3(1.0, 0.92, 0.80), smoothstep(-0.02, 0.35, se)) * mix(uTint, vec3(1.0), smoothstep(0.0, 0.4, se));
-  float disc = smoothstep(0.99975, 0.99992, cosG) * smoothstep(0.0, 0.01, d.y);
-  col += warm * disc * 10.0 * (1.0 - uHaze.y);
+  // 太阳圆盘 + 层次化黄金时刻日冕
+  vec3 warm = mix(vec3(1.0, 0.30, 0.08), vec3(1.0, 0.93, 0.82), smoothstep(-0.02, 0.35, se)) * mix(uTint, vec3(1.0), smoothstep(0.0, 0.4, se));
+  float disc = smoothstep(0.99974, 0.99992, cosG) * smoothstep(0.0, 0.01, d.y);
+  float corona = (powS(max(cosG, 0.0), 320.0) * 0.85 + powS(max(cosG, 0.0), 42.0) * 0.22) * smoothstep(-0.08, 0.08, se) * smoothstep(-0.02, 0.06, d.y);
+  col += warm * (disc * 8.5 + corona * mix(1.4, 0.55, day)) * (1.0 - uHaze.y * 0.92);
   vec3 sunLit = mix(vec3(1.0, 0.36, 0.10), vec3(1.0, 0.95, 0.86), smoothstep(0.0, 0.30, se)) * mix(uTint, vec3(1.0), smoothstep(0.0, 0.4, se)) * mix(0.0, 1.12, smoothstep(-0.11, 0.07, se));
   float gold = (1.0 - smoothstep(0.04, 0.36, se)) * smoothstep(-0.14, 0.0, se), dusk = (1.0 - smoothstep(-0.09, 0.03, se)) * smoothstep(-0.36, -0.12, se);
   vec3 fireCol = vec3(1.0, 0.24, 0.05) * uTint * 1.55;
@@ -102,13 +108,21 @@ void main() {
       vec3 p = uCam + d * mix(tb, tt, 0.35);
       float dn = cloudDensity(p, uCloud.x, true);
       float sh = cloudDensity(p + sflat * 420.0, uCloud.x, true);
-      vec3 lit = sunLit * exp(-sh * 2.4) + ambC * 0.75 + fireCol * uFx.x * duskLit * 0.8 * exp(-sh * 1.5);
+      float od = sh * 2.4;
+      float multiT = max(exp(-od), 0.34 * exp(-od * 0.28));
+      vec3 lit = sunLit * multiT + ambC * 0.78 + fireCol * uFx.x * duskLit * 0.85 * exp(-sh * 1.4);
       float a = clamp(dn * 2.4 * uCloud.y, 0.0, 1.0);
       acc = lit * a; T = 1.0 - a;
     } else {
       float dt = (tt - tb) / uSteps;
       float start = tb + dt * 0.5 + cloudJitter(uvec2(gl_FragCoord.xy)) * min(dt * 0.24, 48.0);
-      vec3 silver = sunLit * (0.9 * sunLobe * sunLobe);
+      // 双瓣 Henyey-Greenstein 相函数：顺光蓬松柔和，逆光勾勒清澈银边/金边
+      float phaseFwd = clamp(hgPhase(cosG, 0.68) * 2.4, 0.0, 3.2);
+      float phaseBack = clamp(hgPhase(cosG, -0.22) * 3.2, 0.2, 1.2);
+      float phaseMix = mix(phaseBack, phaseFwd, 0.55);
+      vec3 silver = sunLit * (0.42 * phaseFwd + 0.65 * sunLobe * sunLobe);
+      // 海面与黄金夕阳向上反射到云底的柔和补光
+      vec3 oceanBounce = mix(vec3(0.08, 0.22, 0.26) * day, vec3(0.42, 0.20, 0.12) * uTint, clamp(gold + dusk * 0.7, 0.0, 1.0)) * (1.0 - uHaze.y * 0.75);
       for (float i = 0.0; i < 16.0; i++) {
         if (i >= uSteps || T < 0.03) break;
         vec3 p = uCam + d * (start + dt * i);
@@ -116,13 +130,17 @@ void main() {
         if (dn > 0.008) {
           float hf = clamp((p.y - 1500.0) / 1700.0, 0.0, 1.0);
           float sh = cloudDensity(p + sflat * 380.0, uCloud.x, true) + cloudDensity(p + sflat * 900.0, uCloud.x, true) * 0.6;
-          float lightT = exp(-sh * 2.1 * uCloud.y);
+          float od = sh * 2.1 * uCloud.y;
+          // 两阶多重散射近似：避免白天热带积云发灰，同时保留暴雨云底的厚重暗部
+          float lightT = max(exp(-od), 0.34 * exp(-od * 0.28));
           float powder = 1.0 - exp(-dn * 6.0);
-          vec3 lit = sunLit * lightT * (0.5 + 0.6 * hf) * mix(1.0, powder * 1.6, 0.4) + ambC * (0.5 + 0.4 * hf) * (1.0 - uHaze.y * 0.3) * mix(1.0, 0.5, fk);
-          lit += silver * lightT * (1.0 - 0.35 * powder);                                              // 向阳银边
-          lit += fireNear * uFx.x * duskLit * (1.0 - hf * 0.8) * (0.05 + 1.3 * exp(-sh * 3.0));             // 火烧云：低角度阳光照亮云底，被遮挡的云体留在暗紫色里
+          vec3 lit = sunLit * lightT * (0.48 + 0.62 * hf) * mix(1.0, powder * 1.45, 0.38) * (0.72 + 0.38 * phaseMix)
+                   + ambC * (0.52 + 0.42 * hf) * (1.0 - uHaze.y * 0.3) * mix(1.0, 0.52, fk)
+                   + oceanBounce * (1.0 - hf) * 0.24;
+          lit += silver * lightT * (1.0 - 0.30 * powder) * (0.45 + 0.55 * hf);                               // 向阳银边/金边
+          lit += fireNear * uFx.x * duskLit * (1.0 - hf * 0.78) * (0.06 + 1.38 * exp(-sh * 2.8));            // 火烧云：低角度阳光照亮云底
           lit += vec3(0.75, 0.82, 1.0) * lightn * 3.0;
-          lit *= mix(1.0, 0.42, uHaze.y * (1.0 - hf));                                                // 阴雨云底更暗
+          lit *= mix(1.0, 0.42, uHaze.y * (1.0 - hf));                                                       // 阴雨云底更暗
           float a = 1.0 - exp(-dn * min(dt, 900.0) * 0.0075 * uCloud.y);
           acc += lit * a * T; T *= 1.0 - a;
         }
@@ -135,15 +153,15 @@ void main() {
     float mx = max(cl.r, max(cl.g, cl.b));
     cl *= mix(1.0, 0.9 * (1.0 - exp(-mx / 0.9)) / max(mx, 1e-3), fk);
     col = mix(col, mix(hz, cl, fade), (1.0 - T) * smoothstep(0.015, 0.07, d.y) * (1.0 - towerMask * 0.82));   // 积雨云塔高出积云层
-    // 云隙体积光
+    // 云隙体积光（丁达尔光束：高对比度射线，避免把天空整体洗白）
     float rays = uFx.y * sunLobe * sunFacing * sunFacing * smoothstep(-0.08, 0.1, se);
     if (rays > 0.002) {
       vec3 up = abs(sun.y) > 0.95 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
       vec3 sx = normalize(cross(up, sun)), sy = cross(sun, sx);
       float rx = dot(d, sx), ry = dot(d, sy);
       float ang = (abs(rx) + abs(ry) < 1e-5) ? 0.0 : atan(ry, rx);
-      float streak = powS(fbm3(vec2(ang * 7.0, 2.0 + uCloudOff.x * 30.0)), 2.0) * 3.2;
-      col += warm * rays * streak * (0.25 + 0.75 * (1.0 - T)) * 0.55 * fin;
+      float streak = powS(smoothstep(0.32, 0.88, fbm3(vec2(ang * 7.5, 2.0 + uCloudOff.x * 30.0))), 2.2) * 3.8;
+      col += warm * rays * streak * (0.20 + 0.80 * (1.0 - T)) * 0.62 * fin;
     }
   }
   // 低空雨雾

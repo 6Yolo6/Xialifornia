@@ -10,7 +10,7 @@ export interface WeatherParams {
 }
 export interface WeatherPreset { id: string; name: string; en: string; group: "basic" | "cinematic"; p: WeatherParams; time?: { el: number; evening: boolean }; note?: string }
 
-const P = (o: Partial<WeatherParams>): WeatherParams => ({ cover: 0.2, density: 0.6, cirrus: 0.2, storm: 0, fire: 0, rays: 0, rain: 0, lightning: 0, wind: 3.5, wave: 0.4, fog: 0.000045, haze: 0.18, overcast: 0, wet: 0, tr: 1, tg: 1, tb: 1, ...o });
+const P = (o: Partial<WeatherParams>): WeatherParams => ({ cover: 0.2, density: 0.6, cirrus: 0.2, storm: 0, fire: 0, rays: 0, rain: 0, lightning: 0, wind: 3.5, wave: 0.4, fog: 0.000038, haze: 0.18, overcast: 0, wet: 0, tr: 1, tg: 1, tb: 1, ...o });
 
 export const PRESETS: WeatherPreset[] = [
   { id: "clear", name: "晴天", en: "Clear", group: "basic", p: P({ cover: 0.1, cirrus: 0.12 }) },
@@ -56,8 +56,8 @@ export class Weather {
     sc.left = -nearR; sc.right = nearR; sc.top = nearR; sc.bottom = -nearR;
     sc.near = 20; sc.far = 950;
     sc.updateProjectionMatrix();
-    this.sun.shadow.bias = -0.00045;
-    this.sun.shadow.normalBias = 0.14;
+    this.sun.shadow.bias = -0.00042;
+    this.sun.shadow.normalBias = 0.11;
     if (!enabled || this.sun.shadow.mapSize.x !== size) {
       this.sun.shadow.mapSize.set(size, size);
       this.sun.shadow.map?.dispose();
@@ -72,16 +72,16 @@ export class Weather {
     fc.left = -farR; fc.right = farR; fc.top = farR; fc.bottom = -farR;
     fc.near = 20; fc.far = 1650;
     fc.updateProjectionMatrix();
-    this.sunFar.shadow.bias = -0.0009;
-    this.sunFar.shadow.normalBias = 0.36;
+    this.sunFar.shadow.bias = -0.00085;
+    this.sunFar.shadow.normalBias = 0.32;
     if (!enabled || this.sunFar.shadow.mapSize.x !== farSize) {
       this.sunFar.shadow.mapSize.set(farSize, farSize);
       this.sunFar.shadow.map?.dispose();
       this.sunFar.shadow.map = null;
       env.uShadowMapFar.value = defaultShadowMap;
     }
-    env.uShadowInfo.value.set(enabled ? 1 : 0, size, 0.00075, 0.15);
-    env.uShadowInfoFar.value.set(enabled ? 1 : 0, farSize, 0.0013, 0.38);
+    env.uShadowInfo.value.set(enabled ? 1 : 0, size, 0.00072, 0.11);
+    env.uShadowInfoFar.value.set(enabled ? 1 : 0, farSize, 0.00125, 0.32);
   }
 
   get season() { return seasonOf(this.date); }
@@ -138,12 +138,17 @@ export class Weather {
     if (p.lightning > 0.05 && this.flashT < 0) { this.flash = 1; this.flashT = (0.6 + Math.random() * 7) / p.lightning; }
     this.flash = Math.max(0, this.flash - dt * 3.2);
     const fl = this.flash * this.flash * 2.2, glowN = this.night * 0.022; // 夜间城市天光
-    env.uAmbSky.value.setRGB(zen[0] * 0.32 + hor[0] * 0.4 + glowN + fl, zen[1] * 0.32 + hor[1] * 0.4 + glowN * 1.05 + fl, zen[2] * 0.32 + hor[2] * 0.4 + glowN * 1.5 + fl * 1.1);
-    env.uAmbGround.value.setRGB(hor[0] * 0.2 + glowN * 1.2, hor[1] * 0.19 + glowN, hor[2] * 0.18 + glowN * 0.9);
+    env.uAmbSky.value.setRGB(zen[0] * 0.32 + hor[0] * 0.42 + glowN * 0.9 + fl, zen[1] * 0.32 + hor[1] * 0.42 + glowN * 1.05 + fl, zen[2] * 0.32 + hor[2] * 0.42 + glowN * 1.5 + fl * 1.1);
+    // 亚热带滨海地面暖反射（白城沙滩/花岗岩广场日光漫反射 + 夜间温暖街灯溢光）
+    const coastalBounce = dayI * (1 - p.overcast * 0.65);
+    const bounceR = 0.20 + 0.055 * coastalBounce + 0.045 * (1 - warm) * dayI;
+    const bounceG = 0.19 + 0.025 * coastalBounce;
+    const bounceB = 0.18 - 0.025 * coastalBounce;
+    env.uAmbGround.value.setRGB(hor[0] * bounceR + glowN * 1.45, hor[1] * bounceG + glowN * 1.08, hor[2] * bounceB + glowN * 0.85);
     const dim = 1 - p.rain * 0.25;
     env.uFogColor.value.setRGB(hor[0] * dim, hor[1] * dim, hor[2] * dim); env.uFogSun.value.setRGB(toSun[0] * dim, toSun[1] * dim, toSun[2] * dim);
     const altThin = Math.max(0.18, Math.exp(-Math.max(0, camPos.y - 450) / 3600));
-    env.uFogDensity.value = p.fog * altThin; env.uNight.value = this.night; env.uWet.value = p.wet;
+    env.uFogDensity.value = p.fog * altThin; env.uNight.value = this.night; env.uWet.value = Math.max(p.wet, Math.min(1, p.rain * 1.25));
     env.uTint.value.set(p.tr, p.tg, p.tb);
     env.uCloud.value.set(p.cover, p.density, p.cirrus, p.storm); env.uFx.value.set(p.fire, p.rays, p.rain, this.flash);
     env.uHaze.value.set(p.haze, p.overcast); env.uStormAz.value = ((s.az + 105 - 62 * Math.min(1, p.storm) * Math.min(1, p.fire)) * Math.PI) / 180; // 晚霞类预设把积雨云塔移到夕阳一侧
@@ -154,7 +159,10 @@ export class Weather {
     // 半日潮（12.42 h）视觉：海面在 y = 0..1 之间涨落，风暴增水
     this.tide = 0.5 + 0.5 * Math.cos((utc / 3600000 / 12.42) * Math.PI * 2);
     env.uSea.value = this.tide + Math.max(0, p.wave - 1.5) * 0.25; env.uWave.value = p.wave;
-    this.exposure = 0.92 + this.night * 0.5;
+    // 自适应曝光：正午防过曝、黄金时刻提亮暖辉、阴雨适度补偿、夜间清晰通透
+    const goldenLift = Math.max(0, 1 - Math.abs(this.sunEl - 8) / 16) * (1 - p.overcast * 0.6) * 0.08;
+    const noonClamp = sm(28, 60, this.sunEl) * (1 - p.overcast) * 0.04;
+    this.exposure = 0.92 + goldenLift - noonClamp + p.overcast * 0.05 + this.night * 0.48;
     // three.js 内置材质使用的灯光
     const ld = env.uLightDir.value;
     // 阴影中心严格对齐光源视图空间整纹素网格，彻底消除移动/转向时的阴影边缘爬行闪烁
@@ -204,8 +212,8 @@ export class Weather {
       env.uShadowMatFar.value.copy(this.sunFar.shadow.matrix);
     }
     if (farActive && this.sunFar.shadow.map) env.uShadowMapFar.value = this.sunFar.shadow.map.texture;
-    env.uShadowInfo.value.set(this.sun.castShadow && this.sun.shadow.map ? shStrength : 0, this.shadowSize, 0.00075, 0.15);
-    env.uShadowInfoFar.value.set(farActive && this.farValid && this.sunFar.shadow.map ? shStrength : 0, this.shadowSizeFar, 0.0013, 0.38);
+    env.uShadowInfo.value.set(this.sun.castShadow && this.sun.shadow.map ? shStrength : 0, this.shadowSize, 0.00072, 0.11);
+    env.uShadowInfoFar.value.set(farActive && this.farValid && this.sunFar.shadow.map ? shStrength : 0, this.shadowSizeFar, 0.00125, 0.32);
   }
 
   describe(): string {

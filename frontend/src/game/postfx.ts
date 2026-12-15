@@ -5,7 +5,7 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 
 export class BloomPass extends UnrealBloomPass {
   constructor() {
-    super(new THREE.Vector2(4, 4), 0.18, 0.34, 1.12);
+    super(new THREE.Vector2(4, 4), 0.18, 0.38, 1.12);
     for (const target of [this.renderTargetBright, ...this.renderTargetsHorizontal, ...this.renderTargetsVertical]) {
       target.depthBuffer = false;
     }
@@ -67,7 +67,7 @@ void main() {
     return;
   }
   float z0 = linearDepth(d0);
-  float distFade = 1.0 - smoothstep(75.0, 230.0, z0);
+  float distFade = 1.0 - smoothstep(65.0, 210.0, z0);
   if (distFade <= 0.001) {
     gl_FragColor = vec4(1.0, encodeDepth(z0), 1.0);
     return;
@@ -103,7 +103,7 @@ void main() {
     float len = length(V);
     if (len < 1e-4) continue;
     float ndv = dot(N, V / len) - 0.14;
-    float rangeW = 1.0 - smoothstep(worldR * 0.25, worldR * 1.9, len);
+    float rangeW = 1.0 - smoothstep(worldR * 0.30, worldR * 2.1, len);
     occ += max(ndv, 0.0) * rangeW;
   }
   float ao = clamp(1.0 - (occ / SAMPLES) * uStrength * distFade * 1.58, 0.42, 1.0);
@@ -163,27 +163,57 @@ uniform float uFxaa;
 uniform float uVignette;
 uniform float uBoost;
 
-float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 
-// 合并 ACESFilmic HDR 色调映射 + 线性转 sRGB（消除独立 OutputPass，省一整轮全屏纹理带宽）
-vec3 tonemapSRGB(vec3 hdr) {
-  vec3 x = max(hdr * uExposure, vec3(0.0));
-  // Three.js ACESFilmic 近似曲线
-  x *= 0.6;
-  vec3 mapped = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
-  return mix(mapped * 12.92, 1.055 * pow(mapped, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), mapped));
+// 轻量感知亮度（用于 FXAA/CAS 边缘检测，避免每采样点重复执行完整 ACES + pow）
+float perceptualLuma(vec3 hdr) {
+  float y = max(luma(hdr * uExposure), 0.0);
+  return sqrt(y / (1.0 + y));
 }
 
-vec3 fetchLDR(vec2 uv) { return tonemapSRGB(texture2D(tDiffuse, uv).rgb); }
+// Karis 能量压缩权重：在 HDR 空间混合时防止高亮海面日耀/太阳圆盘向暗边溢出
+float karisWeight(vec3 hdr) {
+  float m = max(max(hdr.r, hdr.g), hdr.b) * uExposure;
+  return 1.0 / (1.0 + max(m, 0.0));
+}
 
-vec3 sampleFXAA(vec2 uv) {
-  vec3 rgbM = fetchLDR(uv);
+// 与 Three.js ACESFilmicToneMapping 同源的 Stephen Hill RRT+ODT 拟合（保证开/关后处理曝光与色相一致）
+vec3 rrtAndOdtFit(vec3 v) {
+  vec3 a = v * (v + 0.0245786) - 0.000090537;
+  vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
+  return a / b;
+}
+
+vec3 tonemapACES_SRGB(vec3 hdr) {
+  // Three.js ACESFilmicToneMapping 内部使用 exposure / 0.6
+  vec3 c = max(hdr * (uExposure / 0.6), vec3(0.0));
+  const mat3 ACESInputMat = mat3(
+    vec3(0.59719, 0.07600, 0.02840),
+    vec3(0.35458, 0.90834, 0.13383),
+    vec3(0.04823, 0.01566, 0.83777)
+  );
+  const mat3 ACESOutputMat = mat3(
+    vec3( 1.60475, -0.10208, -0.00327),
+    vec3(-0.53108,  1.10813, -0.07276),
+    vec3(-0.07367, -0.00605,  1.07602)
+  );
+  vec3 mapped = clamp(ACESOutputMat * rrtAndOdtFit(ACESInputMat * c), 0.0, 1.0);
+  return mix(mapped * 12.92, 1.055 * pow(max(mapped, vec3(1e-5)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), mapped));
+}
+
+vec3 fetchHDR(vec2 uv) { return max(texture2D(tDiffuse, uv).rgb, vec3(0.0)); }
+
+vec3 sampleFXAA_HDR(vec2 uv) {
+  vec3 rgbM = fetchHDR(uv);
   if (uFxaa < 0.5) return rgbM;
-  vec3 rgbNW = fetchLDR(uv + vec2(-uInvRes.x, -uInvRes.y));
-  vec3 rgbNE = fetchLDR(uv + vec2( uInvRes.x, -uInvRes.y));
-  vec3 rgbSW = fetchLDR(uv + vec2(-uInvRes.x,  uInvRes.y));
-  vec3 rgbSE = fetchLDR(uv + vec2( uInvRes.x,  uInvRes.y));
-  float lumaM = luma(rgbM), lumaNW = luma(rgbNW), lumaNE = luma(rgbNE), lumaSW = luma(rgbSW), lumaSE = luma(rgbSE);
+  vec3 rgbNW = fetchHDR(uv + vec2(-uInvRes.x, -uInvRes.y));
+  vec3 rgbNE = fetchHDR(uv + vec2( uInvRes.x, -uInvRes.y));
+  vec3 rgbSW = fetchHDR(uv + vec2(-uInvRes.x,  uInvRes.y));
+  vec3 rgbSE = fetchHDR(uv + vec2( uInvRes.x,  uInvRes.y));
+  float lumaM = perceptualLuma(rgbM);
+  float lumaNW = perceptualLuma(rgbNW), lumaNE = perceptualLuma(rgbNE);
+  float lumaSW = perceptualLuma(rgbSW), lumaSE = perceptualLuma(rgbSE);
   float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
   float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
   float range = lumaMax - lumaMin;
@@ -194,54 +224,62 @@ vec3 sampleFXAA(vec2 uv) {
   float dirReduce = max((lumaNW + lumaNE + lumaSW + lumaSE) * 0.03125, 1.0 / 128.0);
   float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
   dir = clamp(dir * rcpDirMin, vec2(-8.0), vec2(8.0)) * uInvRes;
-  vec3 rgbA = 0.5 * (
-    fetchLDR(uv + dir * (1.0 / 3.0 - 0.5)) +
-    fetchLDR(uv + dir * (2.0 / 3.0 - 0.5))
-  );
-  vec3 rgbB = rgbA * 0.5 + 0.25 * (
-    fetchLDR(uv + dir * -0.5) +
-    fetchLDR(uv + dir *  0.5)
-  );
-  float lumaB = luma(rgbB);
+  vec3 a0 = fetchHDR(uv + dir * (1.0 / 3.0 - 0.5));
+  vec3 a1 = fetchHDR(uv + dir * (2.0 / 3.0 - 0.5));
+  float wa0 = karisWeight(a0), wa1 = karisWeight(a1);
+  vec3 rgbA = (a0 * wa0 + a1 * wa1) / max(wa0 + wa1, 1e-4);
+  vec3 b0 = fetchHDR(uv + dir * -0.5);
+  vec3 b1 = fetchHDR(uv + dir *  0.5);
+  float wb0 = karisWeight(b0), wb1 = karisWeight(b1), wA = karisWeight(rgbA) * 2.0;
+  vec3 rgbB = (rgbA * wA + b0 * wb0 + b1 * wb1) / max(wA + wb0 + wb1, 1e-4);
+  float lumaB = perceptualLuma(rgbB);
   return (lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB;
 }
 
 void main() {
-  vec3 col = sampleFXAA(vUv);
-  // 氮气加速 / 极速冲刺：屏幕边缘轻微径向色散营造次时代速度感
+  vec3 hdr = sampleFXAA_HDR(vUv);
+  // 氮气加速 / 极速冲刺：屏幕边缘轻微径向色散营造次时代速度感（HDR 空间直接采样 R/B）
   if (uBoost > 0.02) {
     vec2 radial = vUv - 0.5;
     float r2 = dot(radial, radial);
     vec2 caOff = radial * (uBoost * 0.0085 * smoothstep(0.06, 0.48, r2));
-    float rCh = fetchLDR(clamp(vUv + caOff, uInvRes, 1.0 - uInvRes)).r;
-    float bCh = fetchLDR(clamp(vUv - caOff, uInvRes, 1.0 - uInvRes)).b;
-    col.r = mix(col.r, rCh, 0.72);
-    col.b = mix(col.b, bCh, 0.72);
+    float rCh = fetchHDR(clamp(vUv + caOff, uInvRes, 1.0 - uInvRes)).r;
+    float bCh = fetchHDR(clamp(vUv - caOff, uInvRes, 1.0 - uInvRes)).b;
+    hdr.r = mix(hdr.r, rCh, 0.72);
+    hdr.b = mix(hdr.b, bCh, 0.72);
   }
-  // 轻量 CAS 对比度自适应锐化，提升建筑立面窗格与远景清晰度
+  // 对比度自适应 CAS 锐化（HDR 亮度差驱动，高对比边缘自动衰减以消除棕榈叶/塔楼白边振铃）
   if (uSharpen > 0.01) {
-    vec3 n = fetchLDR(vUv + vec2(0.0, uInvRes.y));
-    vec3 s = fetchLDR(vUv - vec2(0.0, uInvRes.y));
-    vec3 e = fetchLDR(vUv + vec2(uInvRes.x, 0.0));
-    vec3 w = fetchLDR(vUv - vec2(uInvRes.x, 0.0));
-    vec3 blur = (n + s + e + w) * 0.25;
-    vec3 detail = clamp(col - blur, vec3(-0.08), vec3(0.08));
-    col = clamp(col + detail * uSharpen, 0.0, 1.0);
+    float lC = perceptualLuma(hdr);
+    float lN = perceptualLuma(fetchHDR(vUv + vec2(0.0, uInvRes.y)));
+    float lS = perceptualLuma(fetchHDR(vUv - vec2(0.0, uInvRes.y)));
+    float lE = perceptualLuma(fetchHDR(vUv + vec2(uInvRes.x, 0.0)));
+    float lW = perceptualLuma(fetchHDR(vUv - vec2(uInvRes.x, 0.0)));
+    float lMin = min(lC, min(min(lN, lS), min(lE, lW)));
+    float lMax = max(lC, max(max(lN, lS), max(lE, lW)));
+    float blurL = (lN + lS + lE + lW) * 0.25;
+    float ringGuard = 1.0 - smoothstep(0.18, 0.52, lMax - lMin);
+    float boost = clamp((lC - blurL) * uSharpen * 1.45 * ringGuard, -0.14, 0.14);
+    hdr = max(hdr * (1.0 + boost), vec3(0.0));
   }
-  // 电影化昼夜氛围调色（分离高光/暗部色调 + 柔和 S 曲线对比度 + 自然饱和度）
+  // 每像素仅执行一次完整 Stephen Hill ACES Filmic 色调映射与 sRGB 编码
+  vec3 col = tonemapACES_SRGB(hdr);
+  // 厦利福尼亚电影化昼夜氛围调色（冷海风暗部 + 暖黄金高光 + 柔和 S 曲线 + 自然饱和度）
   float lum = luma(col);
-  vec3 shadowTint = mix(vec3(0.96, 0.99, 1.04), vec3(0.89, 0.94, 1.09), uNight);
-  vec3 highTint = mix(vec3(1.03, 1.005, 0.97), vec3(1.09, 0.97, 0.89), uWarmth);
+  vec3 shadowTint = mix(vec3(0.955, 0.992, 1.045), vec3(0.89, 0.94, 1.09), uNight);
+  vec3 highTint = mix(vec3(1.03, 1.005, 0.965), vec3(1.095, 0.975, 0.885), uWarmth);
   col *= mix(shadowTint, highTint, smoothstep(0.16, 0.82, lum));
   // 轻微胶片 S 曲线提升立体感，同时保护暗部与云层高光细节
   vec3 scurve = col * col * (3.0 - 2.0 * col);
-  col = mix(col, scurve, 0.15 * (1.0 - uOvercast * 0.45));
+  col = mix(col, scurve, 0.14 * (1.0 - uOvercast * 0.45));
   float sat = mix(1.08, 1.01, uOvercast * 0.7) + uWarmth * 0.06;
   col = mix(vec3(luma(col)), col, sat);
   // 柔和电影暗角
   vec2 p = (vUv - 0.5) * vec2(1.18, 1.0);
   float vig = 1.0 - dot(p, p) * (uVignette + uBoost * 0.14);
   col *= clamp(vig, 0.74, 1.0);
+  // 1-LSB IGN 抖动：彻底消除 8-bit 落日天空与海面远景的色带断层
+  col += (ign(gl_FragCoord.xy) - 0.5) / 255.0;
   gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }`;
 
