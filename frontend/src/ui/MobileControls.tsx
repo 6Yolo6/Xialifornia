@@ -81,6 +81,13 @@ export function MobileControls({ game: g }: { game: Game }) {
     if (sprintLock) setSprintLock(false);
   }, [g, isCar, isBoat, sprintLock]);
 
+  useEffect(() => {
+    return () => {
+      g.input.setStick(0, 0);
+      g.input.setVirtual("ShiftLeft", false);
+    };
+  }, [g]);
+
   if (!show) return null;
 
   const updateStick = (clientX: number, clientY: number) => {

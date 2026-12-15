@@ -5,6 +5,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { CONFIG, DISTRICT_NAMES, QUALITY, QualityKey } from "./config";
 import { env } from "./env";
 import { Input } from "./input";
+import { cut } from "./kit";
 import { Nav } from "./nav";
 import { loadGame, saveGame, SaveData } from "./save";
 import { fmtTime, store, TouchMode } from "./store";
@@ -30,7 +31,7 @@ export class Game {
   quality: QualityKey = "medium"; floors: Floor[] = []; interactables: Interactable[] = []; systems: System[] = [];
   money = 300; card = 50; stats: Record<string, number> = { courier: 0, food: 0, commute: 0, flights: 0, ferry: 0, earned: 0, shared: 0 };
   simSpeed = 1; autopilot = false; walkTarget: { x: number; z: number; run: boolean } | null = null; paused = false; started = false; perf = { fps: 0, ms: 0, calls: 0, tris: 0 }; showPerf = false;
-  private last = 0; private hudT = 0; private saveT = 0; private frames = 0; private fpsT = 0; private lastDistrict = ""; private wxWarned = "";
+  private last = 0; private hudT = 0; private saveT = 0; private frames = 0; private fpsT = 0; private lastDistrict = ""; private wxWarned = ""; private taxiBusy = false;
   sys: Record<string, any> = {}; debugCam: number[] | null = null; // 摄影/调试机位 [x,y,z, tx,ty,tz]
   private composer: EffectComposer | null = null; private gtaoPass: GTAOPass | null = null; private bloomPass: BloomPass | null = null; private gradingPass: GradingPass | null = null;
   private skyEnv: DynamicSkyEnv | null = null;
@@ -193,7 +194,7 @@ export class Game {
     this.sys.sharing?.end(true);
     this.sys.gta?.clearWanted?.(true);
     this.sys.gta?.stopMission?.(true);
-    if (this.sys.jobs?.active) this.sys.jobs.cancel();
+    if (this.sys.jobs?.active) this.sys.jobs.cancel(true);
     if (this.sys.metro?.state && this.sys.metro.state !== "none") this.sys.metro.exitToSurface();
     if (this.sys.ferry) this.sys.ferry.trip = null;
     if (this.sys.airport) {
@@ -201,7 +202,9 @@ export class Game {
       this.sys.airport.trip = null;
       this.sys.airport.arr = null;
       this.sys.airport.busy = null;
+      this.sys.airport.autoGuide = false;
     }
+    this.taxiBusy = false;
     this.nav.set(null, true);
     this.autopilot = false;
     this.walkTarget = null;
@@ -221,7 +224,13 @@ export class Game {
     this.started = true; store.set({ screen: "playing", panel: null });
     const spot = (k: string) => this.world.city.spots.find((s: any) => s.key === k);
     if (mode === "continue") { this.load(); return; }
-    if (mode === "new") { this.startOnBeach(); this.weather.date = CONFIG.time.startDate; this.weather.hour = CONFIG.time.startHour; this.weather.setPreset("partly", false, true); store.toast("欢迎来到厦利福尼亚。按 Tab 选择职业，M 打开全市地图，P 打开手机，F2 天气面板。", "info", 9); }
+    if (mode === "new") {
+      this.money = 300; this.card = 50;
+      this.stats = { courier: 0, food: 0, commute: 0, flights: 0, ferry: 0, earned: 0, shared: 0 };
+      this.lastDistrict = ""; this.wxWarned = "";
+      this.startOnBeach(); this.weather.date = CONFIG.time.startDate; this.weather.hour = CONFIG.time.startHour; this.weather.setPreset("partly", false, true);
+      store.toast("欢迎来到厦利福尼亚。按 Tab 选择职业，M 打开全市地图，P 打开手机，F2 天气面板。", "info", 9);
+    }
     if (mode === "free") { const s = spot("huandao_road"); this.player.teleport(s.x, s.z); this.weather.setPreset("golden", true, true); const v = this.vehicles.summon("ebike"); if (v) { this.player.teleport(v.pos.x, v.pos.z, v.pos.y); this.vehicles.enter(v); } store.toast("自由探索：F4 自由飞行（就地降落即可换位置），M 地图可瞬移，路边青色停放点可扫码骑共享单车 / 电动车，K / L 控制背景音乐。", "info", 12); }
     if (mode === "jobs") store.set({ panel: "jobs" });
     if (mode === "map") store.set({ panel: "map" });
@@ -232,6 +241,26 @@ export class Game {
     this.resetSession();
     this.weather.date = s.date; this.weather.hour = s.hour; this.weather.setPreset(s.weather, false, true); this.money = s.money; this.card = s.card ?? 50; Object.assign(this.stats, s.stats);
     if (this.sys.airport && s.airportMode) this.sys.airport.mode = s.airportMode;
+    if (this.sys.landmarks && Array.isArray(s.visited)) {
+      this.sys.landmarks.visited.clear();
+      for (const k of s.visited) this.sys.landmarks.visited.add(k);
+    }
+    if (this.sys.gta && s.gta) {
+      if (typeof s.gta.mode === "boolean") this.sys.gta.gtaMode = s.gta.mode;
+      if (typeof s.gta.paint === "number") this.sys.gta.selectedPaint = s.gta.paint;
+      if (s.gta.stunts) {
+        for (const r of this.sys.gta.stuntRamps ?? []) {
+          const rec = s.gta.stunts[r.id];
+          if (rec) { r.done = !!rec.done; r.bestDist = Number(rec.best) || 0; }
+        }
+      }
+      if (s.gta.traps) {
+        for (const t of this.sys.gta.speedTraps ?? []) {
+          const rec = s.gta.traps[t.id];
+          if (rec) { t.done = !!rec.done; t.bestKmh = Number(rec.best) || 0; }
+        }
+      }
+    }
     if (s.quality && QUALITY[s.quality as QualityKey] && s.quality !== this.quality) this.applyQuality(s.quality as QualityKey);
     this.player.teleport(s.x, s.z, s.y, s.yaw); store.toast(`已读取存档（${s.savedAt.replace("T", " ").slice(0, 16)}）`, "good");
   }
@@ -239,7 +268,18 @@ export class Game {
     const cur = this.vehicles.current;
     const unsafePos = this.vehicles.parachuteActive || cur?.isAir || (this.player.floor && this.player.floor.y < -5);
     if (!this.started || this.player.locked || unsafePos) { if (!quiet) store.toast("当前状态无法存档（乘坐交通工具 / 空中飞行 / 地下或流程进行中）。", "warn"); return; }
-    const p = this.player, d: SaveData = { v: 1, savedAt: new Date().toISOString(), x: p.pos.x, y: p.pos.y, z: p.pos.z, yaw: p.yaw, date: this.weather.date, hour: this.weather.hour, weather: this.weather.presetId, money: this.money, stats: this.stats, quality: this.quality, airportMode: this.sys.airport?.mode ?? "", card: this.card };
+    const gta = this.sys.gta;
+    const stunts: Record<string, { done: boolean; best: number }> = {};
+    for (const r of gta?.stuntRamps ?? []) stunts[r.id] = { done: !!r.done, best: r.bestDist ?? 0 };
+    const traps: Record<string, { done: boolean; best: number }> = {};
+    for (const t of gta?.speedTraps ?? []) traps[t.id] = { done: !!t.done, best: t.bestKmh ?? 0 };
+    const p = this.player, d: SaveData = {
+      v: 1, savedAt: new Date().toISOString(), x: p.pos.x, y: p.pos.y, z: p.pos.z, yaw: p.yaw,
+      date: this.weather.date, hour: this.weather.hour, weather: this.weather.presetId,
+      money: this.money, stats: this.stats, quality: this.quality, airportMode: this.sys.airport?.mode ?? "", card: this.card,
+      visited: this.sys.landmarks ? [...this.sys.landmarks.visited] : undefined,
+      gta: gta ? { mode: !!gta.gtaMode, paint: gta.selectedPaint, stunts, traps } : undefined,
+    };
     saveGame(d).then(() => { store.set({ hasSave: true }); if (!quiet) store.toast("进度已保存到本地 IndexedDB。", "good"); });
   }
   togglePanel(p: NonNullable<ReturnType<typeof store.get>["panel"]>) { const cur = store.get().panel; store.set({ panel: cur === p ? null : p }); if (cur !== p) this.input.unlock(); }
@@ -308,7 +348,8 @@ export class Game {
     }
     if (bestF && textF) { actions.push({ key: "KeyF", label: textF }); if (i.hit("KeyF")) bestF.act(); }
     const prompt = actions.length ? actions.map((a) => a.label).join("　|　") : null;
-    if (prompt !== st.prompt || actions.length !== st.actions.length) store.set({ prompt, actions });
+    const actionsChanged = actions.length !== st.actions.length || actions.some((a, idx) => st.actions[idx]?.key !== a.key || st.actions[idx]?.label !== a.label);
+    if (prompt !== st.prompt || actionsChanged) store.set({ prompt, actions });
   }
 
   renderFrame(fixedStep?: number) {
@@ -438,10 +479,27 @@ export class Game {
   // 出租车（模拟计价）：传送到目的地附近道路并推进时间
   taxiQuote(x: number, z: number) { const p = this.player.pos, km = (Math.hypot(x - p.x, z - p.z) * 1.35) / 1000; return { km, fare: Math.round(12 + 2.6 * km), min: Math.round(3 + (km / 42) * 60) }; }
   taxiTo(x: number, z: number, name: string): string {
-    if (this.player.locked || this.sys.director?.ride) return "当前无法乘车。"; if (this.weather.outdoorSuspended) return "台风天气：出租车暂停服务。";
+    if (this.taxiBusy || this.player.locked || this.sys.director?.ride) return "当前无法乘车。"; if (this.weather.outdoorSuspended) return "台风天气：出租车暂停服务。";
     const q = this.taxiQuote(x, z); if (this.money < q.fare) return `现金不足（需 ¥${q.fare}）。`; if (this.world.districtAt(x, z) === "gulangyu") return "鼓浪屿禁止机动车，请乘轮渡前往。"; if (this.world.districtAt(this.player.pos.x, this.player.pos.z) === "gulangyu") return "鼓浪屿没有出租车，请先乘轮渡离岛。";
     const hit = this.world.nearestRoad(x, z, "car", 600) ?? this.world.nearestRoad(x, z, "foot", 600); if (!hit) return "目的地附近没有可停靠的道路。";
-    store.set({ panel: null, fade: 1 }); setTimeout(() => { if (this.vehicles.current) this.vehicles.exit(true); if (this.sys.metro?.state === "hall") this.sys.metro.exitToSurface(); this.addMoney(-q.fare, `出租车 → ${name}`); this.weather.hour += q.min / 60; this.player.teleport(hit.x, hit.z); store.toast(`乘出租车抵达 ${name} 附近：约 ${q.km.toFixed(1)} km，${q.min} 分钟（模拟计价）。`, "good", 6); setTimeout(() => store.set({ fade: 0 }), 150); }, 380);
+    this.taxiBusy = true;
+    this.player.locked = true;
+    store.set({ panel: null });
+    cut(() => {
+      try {
+        if (this.sys.fly?.active) this.sys.fly.forceExit();
+        if (this.sys.gta?.mission) this.sys.gta.stopMission(true);
+        if (this.vehicles.current) this.vehicles.exit(true);
+        if (this.sys.metro?.state && this.sys.metro.state !== "none") this.sys.metro.exitToSurface();
+        this.addMoney(-q.fare, `出租车 → ${name}`);
+        this.weather.hour += q.min / 60;
+        this.player.teleport(hit.x, hit.z);
+        store.toast(`乘出租车抵达 ${name} 附近：约 ${q.km.toFixed(1)} km，${q.min} 分钟（模拟计价）。`, "good", 6);
+      } finally {
+        this.player.locked = false;
+        this.taxiBusy = false;
+      }
+    }, 340);
     return "ok";
   }
 }

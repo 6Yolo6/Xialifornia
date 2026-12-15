@@ -10,18 +10,20 @@ export function MetroPanel({ game: g }: { game: Game }) {
   useUI(); const M = g.sys.metro, lines = M.info() as any[], city = g.world.city, p = g.player.pos, op = g.sys.airport.mode === "operational";
   const open = useMemo(() => [...new Set(lines.flatMap((l) => l.stations.filter((s: any) => s.open).map((s: any) => s.name)))] as string[], [op]);
   const near = M.nearestStation(p.x, p.z), [from, setFrom] = useState<string>(near?.st.name ?? open[0]), [to, setTo] = useState("吕厝"), [sel, setSel] = useState(lines[0].ref);
-  const legs = from !== to ? M.plan(from, to) : null, L = lines.find((l) => l.ref === sel) ?? lines[0], st = (n: string) => lines.flatMap((l) => l.stations).find((s: any) => s.name === n);
+  const safeFrom = open.includes(from) ? from : (open[0] ?? "");
+  const safeTo = open.includes(to) ? to : (open.find((n) => n !== safeFrom) ?? open[0] ?? "");
+  const legs = safeFrom && safeTo && safeFrom !== safeTo ? M.plan(safeFrom, safeTo) : null, L = lines.find((l) => l.ref === sel) ?? lines[0], st = (n: string) => lines.flatMap((l) => l.stations).find((s: any) => s.name === n);
   const km = legs ? legs.reduce((a: number, l: any) => { const li = lines.find((x) => x.ref === l.line), A = li.stations.find((s: any) => s.name === l.from), B = li.stations.find((s: any) => s.name === l.to); return a + (Math.hypot(A.x - B.x, A.z - B.z) * 1.15) / 1000; }, 0) : 0;
   return <Panel title="厦门地铁 · 线路与站点查询" sub={`线路、站序与运营状态依据 OpenStreetMap ${city.meta.osm.replicationTimestamp.slice(0, 10)} 数据，可能与最新实际运营存在差异`} cls="wide">
     <div className="cols">
       <div>
         <h4>路线查询</h4>
-        <div className="row"><select value={from} onChange={(e) => setFrom(e.target.value)}>{open.map((n) => <option key={n}>{n}</option>)}</select><span>→</span><select value={to} onChange={(e) => setTo(e.target.value)}>{open.map((n) => <option key={n}>{n}</option>)}</select></div>
+        <div className="row"><select value={safeFrom} onChange={(e) => setFrom(e.target.value)}>{open.map((n) => <option key={n}>{n}</option>)}</select><span>→</span><select value={safeTo} onChange={(e) => setTo(e.target.value)}>{open.map((n) => <option key={n}>{n}</option>)}</select></div>
         {near && <p className="dim">最近的车站：{near.st.name}（{near.line.ref} 号线，{fmtDist(near.dist)}）<button className="link" onClick={() => setFrom(near.st.name)}>设为起点</button></p>}
-        {legs ? <div className="card"><h3>{from} → {to}</h3>{legs.map((l: any, i: number) => <p key={i}><b style={{ color: lines.find((x) => x.ref === l.line)?.colour }}>{l.line} 号线</b> {l.from} → {l.to}　开往 {l.towards} 方向 · {l.stops} 站{i < legs.length - 1 ? `　（在 ${l.to} 换乘）` : ""}</p>)}
+        {legs ? <div className="card"><h3>{safeFrom} → {safeTo}</h3>{legs.map((l: any, i: number) => <p key={i}><b style={{ color: lines.find((x) => x.ref === l.line)?.colour }}>{l.line} 号线</b> {l.from} → {l.to}　开往 {l.towards} 方向 · {l.stops} 站{i < legs.length - 1 ? `　（在 ${l.to} 换乘）` : ""}</p>)}
           <p className="dim">估算里程 {km.toFixed(1)} km · 票价约 ¥{M.fare(km)}（游戏模拟票价：起步 ¥{CONFIG.metro.fare[0]}，上限 ¥{CONFIG.metro.fare[1]}）</p>
-          <div className="row"><button className="pri" onClick={() => { M.setItinerary(legs); const s = M.entrance(from) ?? st(from); g.nav.set({ x: s.x, z: s.z, name: `${from} 地铁站`, radius: 14 }); close(); }}>设为行程并导航到 {from} 站</button></div></div>
-          : <p className="warn">{from === to ? "请选择不同的起终点。" : "当前线网无法连通这两站。"}</p>}
+          <div className="row"><button className="pri" onClick={() => { M.setItinerary(legs); const s = M.entrance(safeFrom) ?? st(safeFrom); g.nav.set({ x: s.x, z: s.z, name: `${safeFrom} 地铁站`, radius: 14 }); close(); }}>设为行程并导航到 {safeFrom} 站</button></div></div>
+          : <p className="warn">{safeFrom === safeTo ? "请选择不同的起终点。" : "当前线网无法连通这两站。"}</p>}
         {M.state !== "none" && <p className="good">当前位置：{M.station?.name} 站 · {M.line?.ref} 号线 · {M.paid ? "已刷卡进站" : "未进站"}</p>}
         <p className="dim">交通卡余额 ¥{g.card}（站厅售票机 F 充值）。站厅 / 站台为游戏概念化同层布局；隧道与高架区间沿 OSM 轨道线运行。</p>
         <h4>运营状态说明</h4>

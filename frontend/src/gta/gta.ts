@@ -157,6 +157,7 @@ export class GtaSandbox {
   private pavilions: { root: THREE.Group; x: number; z: number }[] = [];
   private speedHeatT = 0;
   private blinkT = 0;
+  private missionHudT = 0;
   private trapPositions = new WeakMap<Vehicle, { pos: THREE.Vector3; speed: number }>();
 
   constructor(private g: Game) {
@@ -631,10 +632,17 @@ export class GtaSandbox {
     if (ramp) {
       const isRecord = rounded > ramp.bestDist;
       if (isRecord) ramp.bestDist = rounded;
-      const firstClear = !ramp.done && rounded >= Math.min(ramp.targetDist, 22);
+      const firstClear = !ramp.done && rounded >= ramp.targetDist;
       if (firstClear) ramp.done = true;
       const bonus = baseBonus + (firstClear ? 220 : 0) + (isRecord ? 60 : 0);
-      this.g.addMoney(bonus, `${tier} ${ramp.name} · ${rounded} m${firstClear ? " (新特技点完成!)" : isRecord ? " (新纪录!)" : ""}`);
+      const suffix = firstClear
+        ? " (新特技点完成!)"
+        : !ramp.done && rounded < ramp.targetDist
+          ? ` (距目标还差 ${ramp.targetDist - rounded} m)`
+          : isRecord
+            ? " (新纪录!)"
+            : "";
+      this.g.addMoney(bonus, `${tier} ${ramp.name} · ${rounded} m${suffix}`);
       store.bump();
       return true;
     }
@@ -979,7 +987,9 @@ export class GtaSandbox {
   startMission(id: ActiveMission["id"]) {
     const g = this.g;
     if (this.inProtectedFlow()) { store.toast("请先结束当前地铁/轮渡/机场流程再开始 GTA 活动。", "warn", 3); return; }
+    if (g.sys.jobs?.active) { store.toast("请先完成或取消当前职业任务再开始 GTA 活动。", "warn", 3); return; }
     this.stopMission(true);
+    this.missionHudT = 0;
     if (g.sys.fly?.active) g.sys.fly.forceExit();
     let title = "", reward = 2000, timer = 180;
     let vehKind: VehicleKind = "sports";
@@ -1103,7 +1113,7 @@ export class GtaSandbox {
     this.group.remove(this.mission.cpGroup, this.mission.nextGroup, this.mission.cpLabel.mesh);
     this.mission.cpGroup.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry?.dispose?.(); });
     this.mission.nextGroup.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry?.dispose?.(); });
-    this.mission.cpLabel.mesh.geometry.dispose();
+    this.mission.cpLabel.dispose();
     for (const r of this.mission.rivals) this.group.remove(r.mesh);
     if (this.mission.id === "street_race" || this.mission.id === "bridge_heist") {
       this.g.nav.set(null);
@@ -1283,18 +1293,22 @@ export class GtaSandbox {
           this.stopMission(true);
           return;
         }
-        const mm = Math.floor(m.timer / 60), ss = String(Math.floor(m.timer % 60)).padStart(2, "0");
-        store.set({
-          task: {
-            title: m.title,
-            timer: `${mm}:${ss}`,
-            lines: [
-              `▶ 漂移总分：${total.toLocaleString()} / ${m.driftTarget.toLocaleString()} pts`,
-              curV && curV.driftScore > 10 ? `🔥 当前连击：+${Math.round(curV.driftScore)} pts (×${curV.driftMult})` : `按住 Space + A/D 甩尾漂移赚取高倍率连击`,
-              `奖金：¥${m.reward}（剩余 >20s 达成额外 +¥500）`,
-            ],
-          },
-        });
+        this.missionHudT -= dt;
+        if (this.missionHudT <= 0) {
+          this.missionHudT = 0.25;
+          const mm = Math.floor(m.timer / 60), ss = String(Math.floor(m.timer % 60)).padStart(2, "0");
+          store.set({
+            task: {
+              title: m.title,
+              timer: `${mm}:${ss}`,
+              lines: [
+                `▶ 漂移总分：${total.toLocaleString()} / ${m.driftTarget.toLocaleString()} pts`,
+                curV && curV.driftScore > 10 ? `🔥 当前连击：+${Math.round(curV.driftScore)} pts (×${curV.driftMult})` : `按住 Space + A/D 甩尾漂移赚取高倍率连击`,
+                `奖金：¥${m.reward}（剩余 >20s 达成额外 +¥500）`,
+              ],
+            },
+          });
+        }
         return;
       }
       const cpNode = m.checkpoints[m.idx];
@@ -1368,6 +1382,7 @@ export class GtaSandbox {
           return;
         } else {
           g.sys.audio?.playSfx?.("checkpoint");
+          this.missionHudT = 0;
           store.toast(`穿过检查点 ${m.idx - 1}/${m.checkpoints.length - 1}！`, "good", 2);
           if ((m.id === "street_race" || m.id === "bridge_heist") && m.navSyncedIdx !== m.idx) {
             const ncp = m.checkpoints[m.idx];
@@ -1381,18 +1396,22 @@ export class GtaSandbox {
         this.stopMission(true);
         return;
       }
-      const mm = Math.floor(m.timer / 60), ss = String(Math.floor(m.timer % 60)).padStart(2, "0");
-      store.set({
-        task: {
-          title: m.title,
-          timer: `${mm}:${ss}`,
-          lines: [
-            `▶ 检查点 ${m.idx} / ${m.checkpoints.length - 1}（距下一光环 ${Math.round(dist3)} m）`,
-            ...(m.rivals.length ? [`当前名次：第 ${ahead + 1} / ${m.rivals.length + 1} 名`] : []),
-            `奖金：¥${m.reward}`,
-          ],
-        },
-      });
+      this.missionHudT -= dt;
+      if (this.missionHudT <= 0) {
+        this.missionHudT = 0.25;
+        const mm = Math.floor(m.timer / 60), ss = String(Math.floor(m.timer % 60)).padStart(2, "0");
+        store.set({
+          task: {
+            title: m.title,
+            timer: `${mm}:${ss}`,
+            lines: [
+              `▶ 检查点 ${m.idx} / ${m.checkpoints.length - 1}（距下一光环 ${Math.round(dist3)} m）`,
+              ...(m.rivals.length ? [`当前名次：第 ${ahead + 1} / ${m.rivals.length + 1} 名`] : []),
+              `奖金：¥${m.reward}`,
+            ],
+          },
+        });
+      }
     }
   }
 }
