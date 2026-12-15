@@ -250,12 +250,29 @@ class Geo {
   }
 }
 
-function wayPts(w: number, step: number): number[][] {
+function inReplaceZone(cx: number, cz: number, pad = 0): boolean {
+  for (let z = 0; z < replaceZones.length; z++) {
+    const rz = replaceZones[z];
+    const r = rz[2] + pad;
+    const dx = cx - rz[0], dz = cz - rz[1];
+    if (dx * dx + dz * dz <= r * r) return true;
+  }
+  return false;
+}
+
+function wayPts(w: number, step: number, conformTerrain = false): number[][] {
   const out: number[][] = [], N = R.nodes;
   for (let i = R.wayStart[w]; i < R.wayStart[w + 1]; i++) {
     const a = R.wayNodes[i] * 3, p = [N[a], N[a + 2], N[a + 1]];
     if (out.length && step > 0) {
-      const q = out[out.length - 1], l = Math.hypot(p[0] - q[0], p[2] - q[2]), k = Math.ceil(l / step);
+      const q = out[out.length - 1], l = Math.hypot(p[0] - q[0], p[2] - q[2]);
+      let k = Math.max(1, Math.ceil(l / step));
+      if (conformTerrain && l > 6) {
+        // 坡地/山脊自适应加密：若中点地形高程偏离线性插值 > 0.10 m，则加倍细分，防止路面切穿山脊或谷底悬空
+        const mx = (q[0] + p[0]) * 0.5, mz = (q[2] + p[2]) * 0.5;
+        const hAvg = (hAt(q[0], q[2]) + hAt(p[0], p[2])) * 0.5;
+        if (Math.abs(hAt(mx, mz) - hAvg) > 0.10) k = Math.max(k, Math.ceil(l / Math.min(step * 0.5, 5.5)));
+      }
       for (let s = 1; s < k; s++) out.push([q[0] + ((p[0] - q[0]) * s) / k, q[1] + ((p[1] - q[1]) * s) / k, q[2] + ((p[2] - q[2]) * s) / k]);
     }
     out.push(p);
@@ -268,7 +285,7 @@ function tangents(pts: number[][]): number[][] {
 
 function buildNear(ck: number, opt: { treeDensity: number; forest: boolean }) {
   const cx = ck % 30, cz = (ck / 30) | 0, x0 = OX + cx * CH, z0 = OZ + cz * CH;
-  // 占用栅格（2 m）：道路行车面 = 1，建筑 = 2
+  // 占用栅格（2 m）：1 = 车行道/浅隧道口，2 = 建筑，4 = 空中栈桥，8 = 人行道/滨海慢行带/步道
   const ON = 1088, occ = new Uint8Array(ON * ON), ox = x0 - 64, oz = z0 - 64;
   const stamp = (x: number, z: number, r: number, v: number) => {
     const i0 = Math.max(0, Math.floor((x - r - ox) / 2)), i1 = Math.min(ON - 1, Math.floor((x + r - ox) / 2)), j0 = Math.max(0, Math.floor((z - r - oz) / 2)), j1 = Math.min(ON - 1, Math.floor((z + r - oz) / 2));
@@ -291,6 +308,25 @@ function buildNear(ck: number, opt: { treeDensity: number; forest: boolean }) {
       list.push(idx);
     }
   };
+  // 分块内道路/桥梁/浅隧道口净空线段索引（用于严格防止 OSM/程序化建筑侵入路面、人行道、高架桥面与隧道洞口）
+  // kind: 0 = 地面机动车道/铁路/隧道洞口, 1 = 高架桥/匝道/空中步道, 2 = 地面步行道/骑行道
+  interface RoadClearSeg { ax: number; ay: number; az: number; bx: number; by: number; bz: number; minX: number; maxX: number; minZ: number; maxZ: number; carrHw: number; fullHw: number; kind: number }
+  const roadSegs: RoadClearSeg[] = [];
+  const roadGrid = new Map<number, number[]>();
+  const addRoadSeg = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, carrHw: number, fullHw: number, kind: number) => {
+    const idx = roadSegs.length;
+    const minX = Math.min(ax, bx), maxX = Math.max(ax, bx), minZ = Math.min(az, bz), maxZ = Math.max(az, bz);
+    roadSegs.push({ ax, ay, az, bx, by, bz, minX, maxX, minZ, maxZ, carrHw, fullHw, kind });
+    const pad = fullHw + 2;
+    const gx0 = Math.floor((minX - pad) / 64), gx1 = Math.floor((maxX + pad) / 64);
+    const gz0 = Math.floor((minZ - pad) / 64), gz1 = Math.floor((maxZ + pad) / 64);
+    for (let gz = gz0; gz <= gz1; gz++) for (let gx = gx0; gx <= gx1; gx++) {
+      const key = gx * 65536 + gz;
+      let list = roadGrid.get(key);
+      if (!list) { list = []; roadGrid.set(key, list); }
+      list.push(idx);
+    }
+  };
   const deckCovered = (x: number, y: number, z: number, excludeWay: number, extraPad = 1.15) => {
     const list = deckGrid.get(Math.floor(x / 64) * 65536 + Math.floor(z / 64));
     if (!list) return false;
@@ -305,33 +341,159 @@ function buildNear(ck: number, opt: { treeDensity: number; forest: boolean }) {
     }
     return false;
   };
+  const isHuandaoName = (rname: string) =>
+    (rname.includes("环岛南路") || rname.includes("环岛东路") || rname.includes("环岛路") || rname.includes("五缘湾道") || rname.includes("环岛北路")) && !rname.includes("干道");
   for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
     const k = (cz + dz) * 30 + cx + dx;
     if (cx + dx < 0 || cx + dx >= 30 || cz + dz < 0 || cz + dz >= 30) continue;
     for (let w = R.chunkStart[k]; w < R.chunkStart[k + 1]; w++) {
-      if (R.wayClass[w] > 6 && R.wayClass[w] !== 11) continue;
-      const hw = Math.max(1, R.wayWidth[w] / 16 - 0.8);
-      for (const p of wayPts(w, 2.5)) if (p[0] > ox - 20 && p[0] < ox + ON * 2 + 20 && p[2] > oz - 20 && p[2] < oz + ON * 2 + 20) stamp(p[0], p[2], hw, 1);
-    }
-    for (let w = R.chunkStart[k]; w < R.chunkStart[k + 1]; w++) {
-      const fl = R.wayFlags[w], cls = R.wayClass[w];
-      if (!(fl & (FL.bridge | FL.deck)) || (fl & FL.tunnel) || cls > 9) continue;
-      const pts = wayPts(w, 0);
-      const hw0 = R.wayWidth[w] / 16;
-      const hw = (cls === 7 || cls === 8) ? Math.max(hw0, 1.55) : cls === 9 ? Math.max(hw0, 1.85) : hw0 + ((cls >= 1 && cls <= 5 && (fl & FL.foot) && !(fl & FL.link)) ? (cls === 5 ? 1.6 : 2.5) : 0);
-      if (cls === 7 || cls === 8 || cls === 9) {
-        for (const p of wayPts(w, 3.0)) if (p[0] > ox - 20 && p[0] < ox + ON * 2 + 20 && p[2] > oz - 20 && p[2] < oz + ON * 2 + 20) stamp(p[0], p[2], hw + 5.2, 4);
+      const cls = R.wayClass[w], fl = R.wayFlags[w];
+      const hw0 = cls === 11 ? 2.2 : R.wayWidth[w] / 16;
+      const isTunnel = (fl & FL.tunnel) !== 0;
+      const isDeck = (fl & (FL.bridge | FL.deck)) !== 0 && !isTunnel;
+      const rname = RNAMES[R.wayName[w]] || "";
+      const isPalmCoast = ((fl & FL.palm) !== 0 || isHuandaoName(rname)) && cls >= 1 && cls <= 4 && !(fl & (FL.tunnel | FL.link));
+      const urban = cls >= 1 && cls <= 5 && (fl & FL.foot) !== 0 && !(fl & FL.link);
+      const fullHw = isDeck
+        ? ((cls === 7 || cls === 8) ? Math.max(hw0, 1.55) : cls === 9 ? Math.max(hw0, 1.85) : hw0 + (isPalmCoast ? 4.9 : urban ? (cls === 5 ? 1.6 : 2.5) : 0))
+        : (cls === 11 ? 2.6 : isPalmCoast ? hw0 + 7.6 : urban ? hw0 + (cls === 5 ? 1.6 : 2.5) : hw0);
+      const pts0 = wayPts(w, isTunnel ? 10 : 0);
+      if (isTunnel) {
+        // 仅对浅埋隧道洞口/敞开引道登记净空与占用，避免深埋山体隧道误删山顶森林与地表建筑
+        for (let i = 1; i < pts0.length; i++) {
+          const a = pts0[i - 1], b = pts0[i];
+          if (Math.max(a[0], b[0]) < ox - 40 || Math.min(a[0], b[0]) > ox + ON * 2 + 40) continue;
+          if (Math.max(a[2], b[2]) < oz - 40 || Math.min(a[2], b[2]) > oz + ON * 2 + 40) continue;
+          const covA = hAt(a[0], a[2]) - a[1], covB = hAt(b[0], b[2]) - b[1];
+          if (Math.min(covA, covB) < 6.5) {
+            addRoadSeg(a[0], a[1], a[2], b[0], b[1], b[2], hw0 + 1.4, hw0 + 2.6, 0);
+            const steps = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[2] - a[2]) / 2.5));
+            for (let s = 0; s <= steps; s++) {
+              const px = a[0] + ((b[0] - a[0]) * s) / steps, pz = a[2] + ((b[2] - a[2]) * s) / steps;
+              if (px > ox - 20 && px < ox + ON * 2 + 20 && pz > oz - 20 && pz < oz + ON * 2 + 20) stamp(px, pz, Math.max(1, hw0 + 0.8), 1 | 8);
+            }
+          }
+        }
+        continue;
       }
-      for (let i = 1; i < pts.length; i++) {
-        const a = pts[i - 1], b = pts[i];
+      if (cls <= 6 || cls === 11) {
+        const carrStamp = Math.max(0.85, hw0 - 0.45);
+        const marginStamp = fullHw + 0.6;
+        for (const p of wayPts(w, 2.5)) {
+          if (p[0] > ox - 20 && p[0] < ox + ON * 2 + 20 && p[2] > oz - 20 && p[2] < oz + ON * 2 + 20) {
+            stamp(p[0], p[2], carrStamp, 1);
+            if (marginStamp > carrStamp + 0.5) stamp(p[0], p[2], marginStamp, 8);
+          }
+        }
+      } else if (cls <= 10) {
+        for (const p of wayPts(w, 3.0)) {
+          if (p[0] > ox - 20 && p[0] < ox + ON * 2 + 20 && p[2] > oz - 20 && p[2] < oz + ON * 2 + 20) {
+            stamp(p[0], p[2], isDeck ? fullHw + 4.2 : Math.max(1.2, fullHw + 0.5), isDeck ? 4 : 8);
+          }
+        }
+      }
+      const kind = isDeck ? 1 : (cls <= 6 || cls === 11) ? 0 : 2;
+      const carrClear = isDeck ? fullHw + 0.7 : (cls <= 6 || cls === 11 ? hw0 + 0.4 : fullHw + 0.25);
+      const fullClear = isDeck ? fullHw + 1.8 : (cls <= 6 || cls === 11 ? fullHw + 1.4 : fullHw + 0.6);
+      for (let i = 1; i < pts0.length; i++) {
+        const a = pts0[i - 1], b = pts0[i];
         if (Math.max(a[0], b[0]) < ox - 40 || Math.min(a[0], b[0]) > ox + ON * 2 + 40) continue;
         if (Math.max(a[2], b[2]) < oz - 40 || Math.min(a[2], b[2]) > oz + ON * 2 + 40) continue;
-        addDeckSeg(w, a[0], a[1], a[2], b[0], b[1], b[2], hw);
+        addRoadSeg(a[0], a[1], a[2], b[0], b[1], b[2], carrClear, fullClear, kind);
+        if (isDeck && cls <= 9) addDeckSeg(w, a[0], a[1], a[2], b[0], b[1], b[2], fullHw);
       }
     }
     for (let j = B.boxStart[k]; j < B.boxStart[k + 1]; j++) stamp(B.box[j * 7], B.box[j * 7 + 1], Math.max(B.box[j * 7 + 2], B.box[j * 7 + 3]) * 0.55, 2);
     for (let i = B.chunkStart[k]; i < B.chunkStart[k + 1]; i++) for (let p = B.bStart[i]; p < B.bStart[i + 1]; p++) stamp(B.ring[p * 2], B.ring[p * 2 + 1], 4, 2);
   }
+  const roadVisit = new Uint32Array(Math.max(1, roadSegs.length));
+  let roadStamp = 0;
+  // 精确检测 OBB 建筑是否侵入道路/高架/隧道口净空（局部坐标系线段-AABB slab 裁剪，零漏检）
+  const boxClipsRoad = (bx: number, bz: number, bw: number, bd: number, ba: number, y0: number, y1: number, extraPad = 0.45): boolean => {
+    const rad = Math.hypot(bw, bd) * 0.5 + extraPad;
+    const gx0 = Math.floor((bx - rad - 16) / 64), gx1 = Math.floor((bx + rad + 16) / 64);
+    const gz0 = Math.floor((bz - rad - 16) / 64), gz1 = Math.floor((bz + rad + 16) / 64);
+    const ca = Math.cos(-ba), sa = Math.sin(-ba);
+    const hbw = bw * 0.5 + extraPad, hbd = bd * 0.5 + extraPad;
+    const st = ++roadStamp;
+    for (let gz = gz0; gz <= gz1; gz++) for (let gx = gx0; gx <= gx1; gx++) {
+      const list = roadGrid.get(gx * 65536 + gz);
+      if (!list) continue;
+      for (let i = 0; i < list.length; i++) {
+        const si = list[i];
+        if (roadVisit[si] === st) continue;
+        roadVisit[si] = st;
+        const s = roadSegs[si];
+        const r = s.fullHw;
+        if (s.maxX + r < bx - rad || s.minX - r > bx + rad || s.maxZ + r < bz - rad || s.minZ - r > bz + rad) continue;
+        if (s.kind === 1) {
+          const minSY = Math.min(s.ay, s.by), maxSY = Math.max(s.ay, s.by);
+          if (y1 < minSY - 1.8 || y0 > maxSY + 4.5) continue;
+        }
+        // 将路段变换到建筑 OBB 局部坐标并做外扩矩形 slab 相交测试
+        const dax = s.ax - bx, daz = s.az - bz, dbx = s.bx - bx, dbz = s.bz - bz;
+        const axL = dax * ca - daz * sa, azL = dax * sa + daz * ca;
+        const bxL = dbx * ca - dbz * sa, bzL = dbx * sa + dbz * ca;
+        const ex = hbw + r, ez = hbd + r;
+        const sdx = bxL - axL, sdz = bzL - azL;
+        let t0 = 0, t1 = 1;
+        if (Math.abs(sdx) < 1e-6) { if (axL < -ex || axL > ex) continue; }
+        else { const u = (-ex - axL) / sdx, v = (ex - axL) / sdx; t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v)); }
+        if (Math.abs(sdz) < 1e-6) { if (azL < -ez || azL > ez) continue; }
+        else { const u = (-ez - azL) / sdz, v = (ez - azL) / sdz; t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v)); }
+        if (t0 <= t1) return true;
+      }
+    }
+    return false;
+  };
+  // 检测 OSM 多边形建筑是否侵入机动车道行车面/高架桥面/隧道洞口；若被高架桥跨过则返回可保留的限高顶面，侵入地面车行道则返回 -1 剔除
+  const ringRoadClearance = (ring: number[], cx: number, cz: number, minX: number, maxX: number, minZ: number, maxZ: number, y0: number, y1: number): number => {
+    const gx0 = Math.floor((minX - 18) / 64), gx1 = Math.floor((maxX + 18) / 64);
+    const gz0 = Math.floor((minZ - 18) / 64), gz1 = Math.floor((maxZ + 18) / 64);
+    const st = ++roadStamp;
+    const n = ring.length / 2;
+    let capY = y1;
+    const ptHitsSeg = (px: number, pz: number, s: RoadClearSeg, lim: number) => {
+      const dx = s.bx - s.ax, dz = s.bz - s.az, l2 = dx * dx + dz * dz || 1;
+      const t = Math.max(0, Math.min(1, ((px - s.ax) * dx + (pz - s.az) * dz) / l2));
+      const ex = px - (s.ax + dx * t), ez = pz - (s.az + dz * t);
+      return ex * ex + ez * ez <= lim * lim;
+    };
+    for (let gz = gz0; gz <= gz1; gz++) for (let gx = gx0; gx <= gx1; gx++) {
+      const list = roadGrid.get(gx * 65536 + gz);
+      if (!list) continue;
+      for (let i = 0; i < list.length; i++) {
+        const si = list[i];
+        if (roadVisit[si] === st) continue;
+        roadVisit[si] = st;
+        const s = roadSegs[si];
+        if (s.kind === 2) continue; // 不因步行小巷删除真实 OSM 建筑
+        const lim = s.carrHw;
+        if (s.maxX + lim < minX || s.minX - lim > maxX || s.maxZ + lim < minZ || s.minZ - lim > maxZ) continue;
+        let hit = ptHitsSeg(cx, cz, s, lim);
+        if (!hit) {
+          for (let v = 0; v < n; v++) {
+            const vx = ring[v * 2], vz = ring[v * 2 + 1];
+            const nv = (v + 1) % n;
+            const mx = (vx + ring[nv * 2]) * 0.5, mz = (vz + ring[nv * 2 + 1]) * 0.5;
+            if (ptHitsSeg(vx, vz, s, lim) || ptHitsSeg(mx, mz, s, lim)) { hit = true; break; }
+          }
+        }
+        if (!hit) continue;
+        if (s.kind === 1) {
+          const minSY = Math.min(s.ay, s.by), maxSY = Math.max(s.ay, s.by);
+          if (capY > minSY - 1.5 && y0 < maxSY + 4.2) {
+            // 若高架桥在建筑上方留有足够净空（>= 4.5 m），将建筑压低至桥底梁以下；否则剔除防穿桥面
+            if (minSY - 1.8 - y0 >= 4.5) capY = Math.min(capY, minSY - 1.8);
+            else return -1;
+          }
+        } else {
+          return -1;
+        }
+      }
+    }
+    return capY;
+  };
 
   // ---------- 道路与 3D 立体路缘石/绿化带/自行车道/人行道/木栈道
   const rp: number[] = [], ru: number[] = [], ra: number[] = [], ri: number[] = [];
@@ -349,14 +511,26 @@ function buildNear(ck: number, opt: { treeDensity: number; forest: boolean }) {
       const p = pts[i], nx = -tg[i][1], nz = tg[i][0];
       if (i) v += Math.hypot(p[0] - pts[i - 1][0], p[2] - pts[i - 1][2]);
       const cxp = p[0] + nx * off, czp = p[2] + nz * off;
-      if (skipOcc && (occAt(cxp, czp) & 1)) { prev = -1; continue; }
+      if (skipOcc) {
+        const outOff = off + (off >= 0 ? hw * 0.65 : -hw * 0.65);
+        if ((occAt(cxp, czp) & 1) || (occAt(p[0] + nx * outOff, p[2] + nz * outOff) & 1)) { prev = -1; continue; }
+      }
       const lx = p[0] + nx * (off - hw), lz = p[2] + nz * (off - hw);
       const rx = p[0] + nx * (off + hw), rz = p[2] + nz * (off + hw);
       let yl: number, yr: number;
+      let autoSkirtL = skirtL, autoSkirtR = skirtR;
       if (drape) {
-        const refY = levelRefOff !== undefined ? hAt(p[0] + nx * levelRefOff, p[2] + nz * levelRefOff) : hAt(cxp, czp);
-        yl = Math.max(hAt(lx, lz), refY - 0.22) + lift;
-        yr = Math.max(hAt(rx, rz), refY - 0.22) + lift;
+        const hC = hAt(cxp, czp), hL = hAt(lx, lz), hR = hAt(rx, rz);
+        const refY = levelRefOff !== undefined ? hAt(p[0] + nx * levelRefOff, p[2] + nz * levelRefOff) : hC;
+        yl = Math.max(hL, refY - 0.10) + lift;
+        yr = Math.max(hR, refY - 0.10) + lift;
+        // 确保道路中线顶面始终高于中心地形高程，彻底杜绝山脊中线穿模
+        const midNeed = (levelRefOff !== undefined ? Math.max(hC, refY - 0.10) : hC) + lift;
+        const midCur = (yl + yr) * 0.5;
+        if (midCur < midNeed) { const bump = midNeed - midCur; yl += bump; yr += bump; }
+        // 坡地横坡单侧悬空时自动补加路肩护坡裙边，平坦路段零额外三角面
+        if (autoSkirtL === 0 && yl - hL > 0.22) autoSkirtL = Math.min(2.2, yl - hL + 0.35);
+        if (autoSkirtR === 0 && yr - hR > 0.22) autoSkirtR = Math.min(2.2, yr - hR + 0.35);
       } else {
         yl = p[1] + lift;
         yr = p[1] + lift;
@@ -367,11 +541,11 @@ function buildNear(ck: number, opt: { treeDensity: number; forest: boolean }) {
       ra.push(cls, widthM, flags, cls, widthM, flags);
       if (prev >= 0) {
         ri.push(prev, prev + 1, b, prev + 1, b + 1, b);
-        if (skirtL > 0) {
-          geo.quad([plx, ply - skirtL, plz], [lx, yl - skirtL, lz], [lx, yl, lz], [plx, ply, plz], -nx, 0, -nz, skirtCol, [0, 0, 0, 0, 0, 0, 0, 0], -1);
+        if (autoSkirtL > 0) {
+          geo.quad([plx, ply - autoSkirtL, plz], [lx, yl - autoSkirtL, lz], [lx, yl, lz], [plx, ply, plz], -nx, 0, -nz, skirtCol, [0, 0, 0, 0, 0, 0, 0, 0], -1);
         }
-        if (skirtR > 0) {
-          geo.quad([rx, yr - skirtR, rz], [prx, pry - skirtR, prz], [prx, pry, prz], [rx, yr, rz], nx, 0, nz, skirtCol, [0, 0, 0, 0, 0, 0, 0, 0], -1);
+        if (autoSkirtR > 0) {
+          geo.quad([rx, yr - autoSkirtR, rz], [prx, pry - autoSkirtR, prz], [prx, pry, prz], [rx, yr, rz], nx, 0, nz, skirtCol, [0, 0, 0, 0, 0, 0, 0, 0], -1);
         }
       }
       prev = b;
@@ -501,21 +675,25 @@ function buildNear(ck: number, opt: { treeDensity: number; forest: boolean }) {
         }
       }
 
-      // 4) 每 18 m 真实 Y 型/细长落地钢结构高架墩柱（深埋山坡地面防悬空）
+      // 4) 每 18 m 真实 Y 型/细长落地钢结构高架墩柱（深埋山坡地面防悬空，避让下方机动车道）
       if (accPier >= 18) {
-        accPier = 0;
-        const gY = hAt(p[0], p[2]);
-        const topY = p[1] - beamH;
-        if (topY - gY > 0.75) {
-          const baseY = gY - 2.6;
-          const colW = isBike ? 0.68 : 0.56;
-          const yFork = Math.max(baseY + 1.0, topY - 1.55);
-          geo.box(p[0], p[2], colW, colW, ang, baseY, yFork, SKY_PIER, SKY_PIER, -1);
-          geo.box(p[0], p[2], colW * 1.65, colW * 1.65, ang, baseY, gY + 0.35, CONCRETE, CONCRETE, -1);
-          geo.box(p[0], p[2], 0.42, edge * 1.55, ang, topY - 0.42, topY + 0.04, SKY_BEAM, SKY_BEAM, -1);
-          for (const sd of [-1, 1]) {
-            const sx = p[0] + nx1 * (edge * 0.42) * sd, sz = p[2] + nz1 * (edge * 0.42) * sd;
-            geo.box(sx, sz, 0.34, 0.36, ang, yFork - 0.1, topY - 0.2, SKY_PIER, SKY_PIER, -1);
+        if ((occAt(p[0], p[2]) & 1) !== 0) {
+          accPier = 12;
+        } else {
+          accPier = 0;
+          const gY = hAt(p[0], p[2]);
+          const topY = p[1] - beamH;
+          if (topY - gY > 0.75) {
+            const baseY = gY - 2.6;
+            const colW = isBike ? 0.68 : 0.56;
+            const yFork = Math.max(baseY + 1.0, topY - 1.55);
+            geo.box(p[0], p[2], colW, colW, ang, baseY, yFork, SKY_PIER, SKY_PIER, -1);
+            geo.box(p[0], p[2], colW * 1.65, colW * 1.65, ang, baseY, gY + 0.35, CONCRETE, CONCRETE, -1);
+            geo.box(p[0], p[2], 0.42, edge * 1.55, ang, topY - 0.42, topY + 0.04, SKY_BEAM, SKY_BEAM, -1);
+            for (const sd of [-1, 1]) {
+              const sx = p[0] + nx1 * (edge * 0.42) * sd, sz = p[2] + nz1 * (edge * 0.42) * sd;
+              geo.box(sx, sz, 0.34, 0.36, ang, yFork - 0.1, topY - 0.2, SKY_PIER, SKY_PIER, -1);
+            }
           }
         }
       }
@@ -541,6 +719,7 @@ function buildNear(ck: number, opt: { treeDensity: number; forest: boolean }) {
   const tryTree = (x: number, z: number, kind: number, s: number, key: number, allowOnMedian = false) => {
     const oc = occAt(x, z);
     if (allowOnMedian ? (oc & 3) !== 0 : oc !== 0) return;
+    if (replaceZones.length && inReplaceZone(x, z, 2.5)) return;
     const y = hAt(x, z);
     if (y < 1.2) return;
     trees.push(x, y - 0.1, z, s * (0.82 + hash(key, 7) * 0.42), hash(key, 9) * 6.283, kind);
@@ -549,23 +728,24 @@ function buildNear(ck: number, opt: { treeDensity: number; forest: boolean }) {
   for (let w = R.chunkStart[ck]; w < R.chunkStart[ck + 1]; w++) {
     const cls = R.wayClass[w], fl = R.wayFlags[w], width = R.wayWidth[w] / 8, hw = width / 2;
     const rname = RNAMES[R.wayName[w]] || "";
-    const isHuandao = (rname.includes("环岛南路") || rname.includes("环岛东路") || rname.includes("环岛路") || rname.includes("五缘湾道") || rname.includes("环岛北路")) && !rname.includes("干道");
+    const isHuandao = isHuandaoName(rname);
     const struct = (fl & (FL.bridge | FL.tunnel | FL.deck)) !== 0;
     const isPalmCoast = ((fl & FL.palm) !== 0 || isHuandao) && cls >= 1 && cls <= 4 && !(fl & (FL.tunnel | FL.link));
     const isSkyWalk = (cls === 8 || cls === 7) && struct && !(fl & FL.tunnel);
     const isSkyBike = cls === 9 && struct && !(fl & FL.tunnel);
     const isSkyway = isSkyWalk || isSkyBike;
-    const pts = wayPts(w, isSkyway ? 6 : struct ? 0 : isPalmCoast ? 7 : 14), tg = tangents(pts);
-    const bits = (struct ? 1 : 0) | (fl & FL.tunnel ? 2 : 0) | (fl & FL.oneway ? 4 : 0) | (isPalmCoast ? 8 : 0) | (fl & FL.link ? 16 : 0) | (fl & FL.steps ? 32 : 0);
+    const isTunnel = (fl & FL.tunnel) !== 0;
+    const pts = wayPts(w, isSkyway ? 6 : isTunnel ? 10 : struct ? 0 : isPalmCoast ? 7 : 10, !struct), tg = tangents(pts);
+    const bits = (struct ? 1 : 0) | (isTunnel ? 2 : 0) | (fl & FL.oneway ? 4 : 0) | (isPalmCoast ? 8 : 0) | (fl & FL.link ? 16 : 0) | (fl & FL.steps ? 32 : 0);
 
     if (cls === 11) {
-      raisedRibbon(pts, tg, 0, 2.2, struct ? 0.05 : 0.2, 11, 4.4, bits, !struct, false, 0.25, 0.25, DARK);
+      raisedRibbon(pts, tg, 0, 2.2, struct ? 0.05 : 0.24, 11, 4.4, bits, !struct, false, 0.25, 0.25, DARK);
       continue;
     }
 
-    // 确定性层级高度微错开（0..9.6 cm），根治同级道路交叉口与高架合流处共面 Z-fighting 闪烁
+    // 确定性层级高度微错开（0..9.6 cm），根治同级道路交叉口与高架合流处共面 Z-fighting 闪烁；地面主干道高于次支路，隧道洞口略低于衔接路面防深度冲突
     const zJitter = (((Math.imul(w + 1, 2654435761) >>> 0) % 12) * (struct ? 0.004 : 0.008));
-    const baseLift = (struct ? 0.045 : 0.10 + (8 - Math.min(cls, 8)) * 0.016) + zJitter;
+    const baseLift = (struct ? (isTunnel ? 0.03 + zJitter * 0.5 : 0.045 + zJitter) : 0.16 + (8 - Math.min(cls, 8)) * 0.020 + zJitter);
     const edgeSkirt = !struct && (cls === 7 || cls === 8 || cls === 9) ? 0.34 : 0;
     const deckHw = isSkyWalk ? Math.max(hw, 1.55) : isSkyBike ? Math.max(hw, 1.85) : hw;
     const deckCls = isSkyWalk ? 25 : cls;
@@ -576,7 +756,7 @@ function buildNear(ck: number, opt: { treeDensity: number; forest: boolean }) {
       // 经典环岛路真实四层 3D 立体慢行系统（单向双幅路外侧全配 + 内侧立石中央隔离带；双向路双侧配建）
       const sides = (fl & FL.oneway) ? [1] : [-1, 1];
       if (fl & FL.oneway) {
-        raisedRibbon(pts, tg, -(hw + 0.18), 0.18, 0.24, 24, 0.36, bits, true, true, 0.42, 0.42, CURB_STONE, 0);
+        raisedRibbon(pts, tg, -(hw + 0.18), 0.18, baseLift + 0.10, 24, 0.36, bits, true, true, 0.42, 0.42, CURB_STONE, 0);
       }
       const midPt = pts[(pts.length / 2) | 0], midTg = tg[(tg.length / 2) | 0];
       const mnx = -midTg[1], mnz = midTg[0];
@@ -593,15 +773,15 @@ function buildNear(ck: number, opt: { treeDensity: number; forest: boolean }) {
         const innerSkirt = side > 0 ? 0.44 : 0;
         const outerSkirt = side > 0 ? 0 : 0.44;
         // 1) 3D 花岗岩路缘石
-        raisedRibbon(pts, tg, side * (hw + 0.14), 0.14, 0.22, 24, 0.28, bits, true, true, 0.44, 0.44, CURB_STONE, side * hw);
-        // 2) 3D 立体绿化花坛隔离带（宽 1.2 m，高出机动车道 0.28 m）
-        raisedRibbon(pts, tg, side * (hw + 0.88), 0.60, 0.30, 23, 1.20, bits, true, true, 0.50, 0.50, PLANTER_STONE, side * hw);
+        raisedRibbon(pts, tg, side * (hw + 0.14), 0.14, baseLift + 0.08, 24, 0.28, bits, true, true, 0.44, 0.44, CURB_STONE, side * hw);
+        // 2) 3D 立体绿化花坛隔离带（宽 1.2 m，高出机动车道 0.16 m）
+        raisedRibbon(pts, tg, side * (hw + 0.88), 0.60, baseLift + 0.16, 23, 1.20, bits, true, true, 0.50, 0.50, PLANTER_STONE, side * hw);
         // 3) 3D 环岛路经典珊瑚红防滑彩色沥青自行车道（宽 2.8 m，带白色自行车图标与箭头）
-        raisedRibbon(pts, tg, side * (hw + 2.88), 1.40, 0.24, 21, 2.80, bits, true, true, innerSkirt ? 0.28 : 0.56, outerSkirt ? 0.28 : 0.56, CURB_STONE, side * hw);
+        raisedRibbon(pts, tg, side * (hw + 2.88), 1.40, baseLift + 0.10, 21, 2.80, bits, true, true, innerSkirt ? 0.28 : 0.56, outerSkirt ? 0.28 : 0.56, CURB_STONE, side * hw);
         // 4) 3D 海景木栈道（临海侧）或花岗岩人行步道（含盲道，宽 3.4 m）
         const walkCls = seaward ? 22 : 20;
         const walkSkirtCol = seaward ? WOOD_DARK : CURB_STONE;
-        raisedRibbon(pts, tg, side * (hw + 5.98), 1.70, 0.28, walkCls, 3.40, bits, true, true, 0.35, 0.78, walkSkirtCol, side * hw);
+        raisedRibbon(pts, tg, side * (hw + 5.98), 1.70, baseLift + 0.14, walkCls, 3.40, bits, true, true, 0.35, 0.78, walkSkirtCol, side * hw);
         // 5) 3D 防撞警示柱 + 滨海护栏 + 海景木长椅
         addCoastalFurniture(pts, tg, side, hw, false, seaward);
       }
@@ -612,11 +792,11 @@ function buildNear(ck: number, opt: { treeDensity: number; forest: boolean }) {
         raisedRibbon(pts, tg, side * (hw + 1.25), 1.15, 0.10, 21, 2.30, bits, false, true, 0.16, 0.16, CURB_STONE);
         raisedRibbon(pts, tg, side * (hw + 3.65), 1.25, 0.14, 20, 2.50, bits, false, true, 0.16, 0.20, CURB_STONE);
       }
-    } else if (urban && !(fl & FL.tunnel)) {
+    } else if (urban && !isTunnel) {
       // 城区主次支路真实 3D 抬升花岗岩人行道（含路缘石侧面与黄色盲道）
       const sw = cls === 5 ? 1.6 : 2.5;
       for (const side of [-1, 1]) {
-        raisedRibbon(pts, tg, side * (hw + sw / 2), sw / 2, struct ? 0.12 : 0.24, 20, sw, bits, !struct, true, 0.38, 0.38, CURB_STONE, side * hw);
+        raisedRibbon(pts, tg, side * (hw + sw / 2), sw / 2, struct ? 0.12 : baseLift + 0.11, 20, sw, bits, !struct, true, 0.38, 0.38, CURB_STONE, side * hw);
       }
     }
 
@@ -626,10 +806,14 @@ function buildNear(ck: number, opt: { treeDensity: number; forest: boolean }) {
       const p = pts[i], q = pts[i - 1]; acc += Math.hypot(p[0] - q[0], p[2] - q[2]);
       const nx = -tg[i][1], nz = tg[i][0];
       if (acc < 13) continue; acc = 0; k++;
-      if (fl & FL.lit && cls <= 5 && !(fl & FL.tunnel) && k % 3 === 0) {
+      if (fl & FL.lit && cls <= 5 && !isTunnel && k % 3 === 0) {
         const sd = isPalmCoast && (fl & FL.oneway) ? 1 : ((k / 3) % 2 ? 1 : -1);
         const e = isPalmCoast && !struct ? hw + 0.88 : hw + (struct ? -0.4 : 0.7);
-        lamps.push(p[0] + nx * e * sd, (struct ? p[1] : hAt(p[0] + nx * e * sd, p[2] + nz * e * sd)), p[2] + nz * e * sd, -nx * sd, -nz * sd);
+        const lx = p[0] + nx * e * sd, lz = p[2] + nz * e * sd;
+        const lampBlocked = (!struct && (occAt(lx, lz) & 1) !== 0) || (replaceZones.length > 0 && inReplaceZone(lx, lz, 2.0));
+        if (!lampBlocked) {
+          lamps.push(lx, (struct ? p[1] : hAt(lx, lz)), lz, -nx * sd, -nz * sd);
+        }
       }
       if (struct) continue;
       if (isPalmCoast) {
@@ -668,25 +852,59 @@ function buildNear(ck: number, opt: { treeDensity: number; forest: boolean }) {
           const soffitDrop = 1.12 + zJitter * 2.5;
           geo.quad([q[0] + tg[i - 1][1] * e, q[1] - soffitDrop, q[2] - tg[i - 1][0] * e], [q[0] - tg[i - 1][1] * e, q[1] - soffitDrop, q[2] + tg[i - 1][0] * e], [p[0] - tg[i][1] * e, p[1] - soffitDrop, p[2] + tg[i][0] * e], [p[0] + tg[i][1] * e, p[1] - soffitDrop, p[2] - tg[i][0] * e], 0, -1, 0, CONCRETE.map((v) => v * 0.6), [0, 0, 0, 0, 0, 0, 0, 0], -1);
         }
-        if (cls <= 4) piers(geo, w, hw);
+        if (cls <= 4) piers(geo, w, hw, occAt);
       }
     }
-    if (fl & FL.tunnel && cls <= 6) {
+    if (isTunnel && cls <= 6) {
       const e = hw + 0.6, hgt = 5.6;
       for (let i = 1; i < pts.length; i++) {
         const p = pts[i], q = pts[i - 1];
-        for (const sd of [-1, 1]) {
-          const a = [q[0] - tg[i - 1][1] * e * sd, q[2] + tg[i - 1][0] * e * sd], b = [p[0] - tg[i][1] * e * sd, p[2] + tg[i][0] * e * sd];
-          geo.quad([a[0], q[1] - 0.3, a[1]], [b[0], p[1] - 0.3, b[1]], [b[0], p[1] + hgt, b[1]], [a[0], q[1] + hgt, a[1]], tg[i][1] * sd, 0, -tg[i][0] * sd, DARK, [0, 0, 0, 0, 0, 0, 0, 0], -1);
-          geo.quad([a[0], q[1] + 2.6, a[1]], [b[0], p[1] + 2.6, b[1]], [b[0], p[1] + 2.9, b[1]], [a[0], q[1] + 2.9, a[1]], tg[i][1] * sd, 0, -tg[i][0] * sd, GLOW, [0, 0, 0, 0, 0, 0, 0, 0], -2);
+        const qnx = -tg[i - 1][1], qnz = tg[i - 1][0], pnx = -tg[i][1], pnz = tg[i][0];
+        const tq = Math.min(hAt(q[0], q[2]), hAt(q[0] - qnx * e, q[2] - qnz * e), hAt(q[0] + qnx * e, q[2] + qnz * e));
+        const tp = Math.min(hAt(p[0], p[2]), hAt(p[0] - pnx * e, p[2] - pnz * e), hAt(p[0] + pnx * e, p[2] + pnz * e));
+        const covQ = tq - q[1], covP = tp - p[1];
+        const maxCov = Math.max(covQ, covP), minCov = Math.min(covQ, covP);
+        if (maxCov < 0.6) continue; // 地表平交引道：不挤出悬空隧道壳，杜绝穿出路面与建筑
+        if (minCov >= 4.4) {
+          // 真正地下段：顶板与侧墙严格压在地表以下（预留 >= 0.35 m 覆土），绝不刺破山坡或地面道路
+          const hQ = Math.max(4.0, Math.min(hgt, covQ - 0.35));
+          const hP = Math.max(4.0, Math.min(hgt, covP - 0.35));
+          for (const sd of [-1, 1]) {
+            const a = [q[0] + qnx * e * sd, q[2] + qnz * e * sd], b = [p[0] + pnx * e * sd, p[2] + pnz * e * sd];
+            geo.quad([a[0], q[1] - 0.3, a[1]], [b[0], p[1] - 0.3, b[1]], [b[0], p[1] + hP, b[1]], [a[0], q[1] + hQ, a[1]], -pnx * sd, 0, -pnz * sd, DARK, [0, 0, 0, 0, 0, 0, 0, 0], -1);
+            if (Math.min(hQ, hP) >= 3.6) {
+              geo.quad([a[0], q[1] + 2.6, a[1]], [b[0], p[1] + 2.6, b[1]], [b[0], p[1] + 2.9, b[1]], [a[0], q[1] + 2.9, a[1]], -pnx * sd, 0, -pnz * sd, GLOW, [0, 0, 0, 0, 0, 0, 0, 0], -2);
+            }
+          }
+          geo.quad([q[0] - qnx * e, q[1] + hQ, q[2] - qnz * e], [q[0] + qnx * e, q[1] + hQ, q[2] + qnz * e], [p[0] + pnx * e, p[1] + hP, p[2] + pnz * e], [p[0] - pnx * e, p[1] + hP, p[2] - pnz * e], 0, -1, 0, DARK, [0, 0, 0, 0, 0, 0, 0, 0], -1);
+        } else {
+          // 浅埋敞开引道/洞口过渡段：仅生成贴合地形高度的混凝土挡土边墙（无顶板与外露灯带）
+          const hQ = Math.max(0.45, Math.min(hgt, covQ - 0.14));
+          const hP = Math.max(0.45, Math.min(hgt, covP - 0.14));
+          for (const sd of [-1, 1]) {
+            const a = [q[0] + qnx * e * sd, q[2] + qnz * e * sd], b = [p[0] + pnx * e * sd, p[2] + pnz * e * sd];
+            geo.quad([a[0], q[1] - 0.3, a[1]], [b[0], p[1] - 0.3, b[1]], [b[0], p[1] + hP, b[1]], [a[0], q[1] + hQ, a[1]], -pnx * sd, 0, -pnz * sd, CONCRETE_INNER, [0, 0, 0, 0, 0, 0, 0, 0], -1);
+            const oa = [a[0] + qnx * 0.38 * sd, a[1] + qnz * 0.38 * sd], ob = [b[0] + pnx * 0.38 * sd, b[1] + pnz * 0.38 * sd];
+            geo.quad([a[0], q[1] + hQ, a[1]], [b[0], p[1] + hP, b[1]], [ob[0], p[1] + hP, ob[1]], [oa[0], q[1] + hQ, oa[1]], 0, 1, 0, COPING, [0, 0, 0, 0, 0, 0, 0, 0], -1);
+          }
+          // 若本段正好跨越洞口覆土临界线，在洞口端加设混凝土门框横梁（严格不高于地表）
+          if ((covQ < 4.4) !== (covP < 4.4)) {
+            const pt = covQ >= 4.4 ? q : p;
+            const tgn = covQ >= 4.4 ? tg[i - 1] : tg[i];
+            const cov = Math.max(covQ, covP);
+            const lintelBot = pt[1] + Math.min(4.6, cov - 0.9);
+            const lintelTop = Math.min(pt[1] + hgt + 0.35, pt[1] + cov - 0.08);
+            if (lintelTop > lintelBot + 0.25) {
+              geo.box(pt[0], pt[2], 1.1, e * 2.15, Math.atan2(tgn[1], tgn[0]), lintelBot, lintelTop, CONCRETE, COPING, -1, false);
+            }
+          }
         }
-        geo.quad([q[0] + tg[i - 1][1] * e, q[1] + hgt, q[2] - tg[i - 1][0] * e], [q[0] - tg[i - 1][1] * e, q[1] + hgt, q[2] + tg[i - 1][0] * e], [p[0] - tg[i][1] * e, p[1] + hgt, p[2] + tg[i][0] * e], [p[0] + tg[i][1] * e, p[1] + hgt, p[2] - tg[i][0] * e], 0, -1, 0, DARK, [0, 0, 0, 0, 0, 0, 0, 0], -1);
       }
     }
   }
 
-  buildings(geo, ck, 0);
-  infillUrbanGaps(geo, ck, x0, z0, occAt, stamp);
+  buildings(geo, ck, 0, boxClipsRoad, ringRoadClearance);
+  infillUrbanGaps(geo, ck, x0, z0, occAt, stamp, boxClipsRoad);
 
   // ---------- 植被散布（真实地表分类决定树种）
   if (opt.forest) {
@@ -699,7 +917,15 @@ function buildNear(ck: number, opt: { treeDensity: number; forest: boolean }) {
       if (l === 4 && hash(key, 4) < 0.5 * opt.treeDensity) tryTree(wx + hash(key, 5) * 32, wz + hash(key, 6) * 32, 2, 1.1, key + 1);
     }
   }
-  for (let i = 0; i < osmTrees.length; i++) { const t = osmTrees[i]; if (t[0] >= x0 && t[0] < x0 + CH && t[1] >= z0 && t[1] < z0 + CH) trees.push(t[0], hAt(t[0], t[1]) - 0.1, t[1], 1.05, hash(i, 3) * 6.28, t[2] ? 0 : hash(i, 11) < 0.36 ? 3 : 1); }
+  for (let i = 0; i < osmTrees.length; i++) {
+    const t = osmTrees[i];
+    if (t[0] < x0 || t[0] >= x0 + CH || t[1] < z0 || t[1] >= z0 + CH) continue;
+    if ((occAt(t[0], t[1]) & (1 | 2 | 4)) !== 0) continue;
+    if (replaceZones.length && inReplaceZone(t[0], t[1], 2.5)) continue;
+    const ty = hAt(t[0], t[1]);
+    if (ty < 1.2) continue;
+    trees.push(t[0], ty - 0.1, t[1], 1.05, hash(i, 3) * 6.28, t[2] ? 0 : hash(i, 11) < 0.36 ? 3 : 1);
+  }
   for (let i = 0; i < treeRows.length; i++) {
     const row = treeRows[i];
     for (let k = 1; k < row.length; k++) {
@@ -714,28 +940,25 @@ function buildNear(ck: number, opt: { treeDensity: number; forest: boolean }) {
   return { msg: { road, bld: geo.out(tr, x0, z0), trees: tArr, lamps: lArr }, tr };
 }
 
-function piers(geo: Geo, w: number, hw: number) {
+function piers(geo: Geo, w: number, hw: number, occAt?: (x: number, z: number) => number) {
   const pts = wayPts(w, 0); let acc = 20;
   for (let i = 1; i < pts.length; i++) {
     const p = pts[i], q = pts[i - 1], l = Math.hypot(p[0] - q[0], p[2] - q[2]);
     acc += l;
-    if (acc < 42) continue; acc = 0;
+    if (acc < 42) continue;
+    if (occAt && (occAt(p[0], p[2]) & 1) !== 0) { acc = 28; continue; }
+    acc = 0;
     const g = Math.max(hAt(p[0], p[2]), -15);
     if (p[1] - g < 4.5) continue;
     geo.box(p[0], p[2], Math.min(3.2, hw), 2.2, Math.atan2(-(p[0] - q[0]), p[2] - q[2]), g - 1, p[1] - 1, CONCRETE, CONCRETE, -1);
   }
 }
 
-function buildings(geo: Geo, ck: number, minH: number) {
+type BoxRoadCheck = (bx: number, bz: number, bw: number, bd: number, ba: number, y0: number, y1: number, extraPad?: number) => boolean;
+type RingRoadCheck = (ring: number[], cx: number, cz: number, minX: number, maxX: number, minZ: number, maxZ: number, y0: number, y1: number) => number;
+
+function buildings(geo: Geo, ck: number, minH: number, boxClipsRoad?: BoxRoadCheck, ringRoadClearance?: RingRoadCheck) {
   const near = minH === 0;
-  const inReplaceZone = (cx: number, cz: number) => {
-    for (let z = 0; z < replaceZones.length; z++) {
-      const rz = replaceZones[z];
-      const dx = cx - rz[0], dz = cz - rz[1];
-      if (dx * dx + dz * dz <= rz[2] * rz[2]) return true;
-    }
-    return false;
-  };
 
   // 7 类参数化精细建筑单体（用于所有程序化地块盒子 + 城区空白地块补全）
   const addDetailedBox = (
@@ -869,10 +1092,26 @@ function buildings(geo: Geo, ck: number, minH: number) {
     }
     if (!cnt) continue;
     const cx = sx / cnt, cz = sz / cnt;
-    if (replaceZones.length && inReplaceZone(cx, cz)) continue;
+    if (replaceZones.length) {
+      let hitRz = inReplaceZone(cx, cz, 2);
+      if (!hitRz) {
+        for (let v = 0; v < cnt; v++) {
+          if (inReplaceZone(ring[v * 2], ring[v * 2 + 1], 1)) { hitRz = true; break; }
+        }
+      }
+      if (hitRz) continue;
+    }
+    const y0 = B.bBase[i];
+    let y1 = y0 + hgt;
+    let effHgt = hgt;
+    if (ringRoadClearance && ty !== 7) {
+      const capY = ringRoadClearance(ring, cx, cz, minX, maxX, minZ, maxZ, y0, y1);
+      if (capY < 0) continue;
+      if (capY < y1) { y1 = capY; effHgt = Math.max(3.5, y1 - y0); }
+    }
     const r = hash(i, 11), dist = dAt(cx, cz), isl = dist === 7, pal = PAL[ty] || PAL[0];
-    const isJiageng = dist === 3 && (ty === 5 || ty === 6 || (ty !== 4 && hgt <= 28 && r < 0.45));
-    const isNanyang = dist === 1 && hgt >= 7 && hgt <= 22 && (ty === 0 || ty === 3 || ty === 8);
+    const isJiageng = dist === 3 && (ty === 5 || ty === 6 || (ty !== 4 && effHgt <= 28 && r < 0.45));
+    const isNanyang = dist === 1 && effHgt >= 7 && effHgt <= 22 && (ty === 0 || ty === 3 || ty === 8);
     const wall = isl && ty !== 6
       ? PAL[2][(r * PAL[2].length) | 0]
       : isNanyang
@@ -885,11 +1124,10 @@ function buildings(geo: Geo, ck: number, minH: number) {
         : ty === 4
           ? STEEL
           : wall.map((v) => v * 0.68);
-    const y0 = B.bBase[i], y1 = y0 + hgt;
-    const useParapet = near && ty !== 7 && hgt >= 6.5 && !isl && ty !== 2;
+    const useParapet = near && ty !== 7 && effHgt >= 6.5 && !isl && ty !== 2;
     geo.prism(ring, ty === 7 ? y1 - 0.6 : y0 - 2.5, y1, wall, roof, (isNanyang ? 5 : ty) + r * 0.98, !near, useParapet);
     const spanX = maxX - minX, spanZ = maxZ - minZ;
-    if (near && ty !== 7) {
+    if (near && ty !== 7 && effHgt >= hgt - 0.5) {
       if ((isJiageng || isl || ty === 2) && hgt <= 22 && spanX >= 6 && spanZ >= 6 && spanX <= 42 && spanZ <= 42) {
         // 嘉庚/鼓浪屿/闽南 OSM 低多层附加坡屋顶脊
         geo.hipRoof(cx, cz, spanX * 0.78, spanZ * 0.78, 0, y1, 1.5 + r * 1.1, roof);
@@ -915,7 +1153,8 @@ function buildings(geo: Geo, ck: number, minH: number) {
   for (let j = B.boxStart[ck]; j < B.boxStart[ck + 1]; j++) {
     const o = j * 7, hgt = B.box[o + 5]; if (hgt < minH) continue;
     const bx = B.box[o], bz = B.box[o + 1], bw = B.box[o + 2], bd = B.box[o + 3], ba = B.box[o + 4], by = B.box[o + 6];
-    if (replaceZones.length && inReplaceZone(bx, bz)) continue;
+    const boxPad = Math.hypot(bw, bd) * 0.45;
+    if (replaceZones.length && inReplaceZone(bx, bz, boxPad)) continue;
     const ty = B.boxType[j], r = hash(j, 5);
     // 近景大尺寸地块自动拆分为 2-3 栋错落有致的复合建筑群（双塔连裙房 / 联排南洋骑楼 / 院落住宅）
     if (near && bw > 28 && bd >= 11 && ty !== 4 && ty !== 7) {
@@ -923,7 +1162,8 @@ function buildings(geo: Geo, ck: number, minH: number) {
       const parts = bw > 44 ? 3 : 2;
       const gap = 2.6;
       const subW = (bw - gap * (parts - 1)) / parts;
-      if (hgt >= 28 && parts === 2 && (ty === 1 || ty === 3 || ty === 8)) {
+      const wholeBlocked = boxClipsRoad ? boxClipsRoad(bx, bz, bw, bd, ba, by - 2.5, by + hgt, 0.75) : false;
+      if (!wholeBlocked && hgt >= 28 && parts === 2 && (ty === 1 || ty === 3 || ty === 8)) {
         // 共享底部商业裙房 + 双塔楼
         geo.box(bx, bz, bw, bd, ba, by - 2.5, by + 4.8, PODIUM_STONE, CONCRETE, 3 + r * 0.9, true);
       }
@@ -931,9 +1171,12 @@ function buildings(geo: Geo, ck: number, minH: number) {
         const lx = -bw * 0.5 + subW * 0.5 + p * (subW + gap);
         const rh = hash(j * 13 + p, 23);
         const sh = hgt * (0.82 + rh * 0.30);
-        addDetailedBox(bx + ca * lx, bz + sa * lx, subW, bd * (0.88 + rh * 0.12), ba, by, sh, ty, hash(j * 17 + p, 7));
+        const sx = bx + ca * lx, sz = bz + sa * lx, sd = bd * (0.88 + rh * 0.12);
+        if (wholeBlocked && boxClipsRoad && boxClipsRoad(sx, sz, subW, sd, ba, by - 2.5, by + sh, 0.75)) continue;
+        addDetailedBox(sx, sz, subW, sd, ba, by, sh, ty, hash(j * 17 + p, 7));
       }
     } else {
+      if (boxClipsRoad && boxClipsRoad(bx, bz, bw, bd, ba, by - 2.5, by + hgt, 0.75)) continue;
       addDetailedBox(bx, bz, bw, bd, ba, by, hgt, ty, r);
     }
   }
@@ -943,17 +1186,10 @@ function buildings(geo: Geo, ck: number, minH: number) {
 function infillUrbanGaps(
   geo: Geo, ck: number, x0: number, z0: number,
   occAt: (x: number, z: number) => number,
-  stamp: (x: number, z: number, r: number, v: number) => void
+  stamp: (x: number, z: number, r: number, v: number) => void,
+  boxClipsRoad?: BoxRoadCheck
 ) {
   const step = 38;
-  const inReplaceZone = (cx: number, cz: number) => {
-    for (let z = 0; z < replaceZones.length; z++) {
-      const rz = replaceZones[z];
-      const dx = cx - rz[0], dz = cz - rz[1];
-      if (dx * dx + dz * dz <= (rz[2] + 18) * (rz[2] + 18)) return true;
-    }
-    return false;
-  };
   for (let gz = 24; gz < CH - 24; gz += step) {
     for (let gx = 24; gx < CH - 24; gx += step) {
       const key = ((x0 + gx) | 0) * 31 + ((z0 + gz) | 0) * 17 + ck;
@@ -963,7 +1199,7 @@ function infillUrbanGaps(
       if (lc !== 1 && lc !== 16 && lc !== 17) continue;
       const dist = dAt(cx, cz);
       if (dist === 0) continue;
-      if (replaceZones.length && inReplaceZone(cx, cz)) continue;
+      if (replaceZones.length && inReplaceZone(cx, cz, 18)) continue;
       const r1 = hash(key, 3), r2 = hash(key, 4), r3 = hash(key, 5);
       const w = lc === 16 ? 18 + r1 * 10 : dist === 7 ? 10 + r1 * 6 : 14 + r1 * 11;
       const d = lc === 16 ? 15 + r2 * 8 : dist === 7 ? 9 + r2 * 5 : 11 + r2 * 7;
@@ -986,6 +1222,7 @@ function infillUrbanGaps(
           : dist === 1 || dist === 2
             ? 14 + r3 * 24
             : 10 + r3 * 16;
+      if (boxClipsRoad && boxClipsRoad(cx, cz, w, d, ang, minY - 2.5, minY + hgt, 1.2)) continue;
       const wall = dist === 7 || ty === 2
         ? MINNAN_RED[(r1 * 3) | 0]
         : dist === 1 && hgt <= 22
@@ -1039,12 +1276,14 @@ function buildSkyline() {
       }
       const cx = (minX + maxX) * 0.5, cz = (minZ + maxZ) * 0.5;
       const w = Math.max(8, Math.min(85, maxX - minX)), d = Math.max(8, Math.min(85, maxZ - minZ));
+      if (replaceZones.length && inReplaceZone(cx, cz, Math.max(w, d) * 0.45)) continue;
       const ty = B.bType[i], r = hash(i, 11), pal = PAL[ty] || PAL[0], col = pal[(r * pal.length) | 0];
       out.push(cx, B.bBase[i] - 2, cz, w, hgt + 2, d, 0, ck, col[0], col[1], col[2]);
     }
     for (let j = B.boxStart[ck]; j < B.boxStart[ck + 1]; j++) {
       const o = j * 7, hgt = B.box[o + 5];
       if (hgt < 52) continue;
+      if (replaceZones.length && inReplaceZone(B.box[o], B.box[o + 1], Math.hypot(B.box[o + 2], B.box[o + 3]) * 0.45)) continue;
       const ty = B.boxType[j], r = hash(j, 5), pal = PAL[ty] || PAL[0], col = pal[(r * pal.length) | 0];
       out.push(B.box[o], B.box[o + 6] - 2, B.box[o + 1], B.box[o + 2], hgt + 2, B.box[o + 3], B.box[o + 4], ck, col[0], col[1], col[2]);
     }

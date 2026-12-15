@@ -210,7 +210,20 @@ export class Chunks {
     // 单一零装箱极速 Worker（相比双 Worker 直接省去一份完整 18.3MB 城市包与 JS 堆内存）
     const w = new Worker(new URL("./chunk.worker.ts", import.meta.url), { type: "module" });
     w.onmessage = (e) => this.onMessage(0, e.data);
-    w.postMessage({ type: "init", base: CONFIG.dataBase, version: world.version, cacheDb: CONFIG.cacheDb, trees: world.city.trees, treeRows: world.city.treeRows, replaceZones: HERO_REPLACE_ZONES });
+    // 合并重点地标替换区 + 未完全覆盖的 GLB 中心净空 + 10 处滨海观景亭净空，防止程序化建筑/树木/路灯穿模
+    const extraReplaceZones: [number, number, number][] = [
+      [-862, 8500, 26],     // 南普陀寺大雄宝殿中心
+      [2064, 10178, 16],    // 曾厝垵文创村牌坊中心
+      [1125, 5501, 68],     // 厦门火车站南站房主体
+      [-3175, -13263, 95],  // 厦门北站主体
+      [2222, 8085, 38],     // 上李水库公园大坝与亭台
+    ];
+    for (const sp of world.city.spots ?? []) {
+      const a = (sp.seawardAzimuth * Math.PI) / 180;
+      extraReplaceZones.push([sp.x + Math.sin(a) * 6, sp.z - Math.cos(a) * 6, 14]);
+    }
+    const replaceZones: [number, number, number][] = [...HERO_REPLACE_ZONES, ...extraReplaceZones];
+    w.postMessage({ type: "init", base: CONFIG.dataBase, version: world.version, cacheDb: CONFIG.cacheDb, trees: world.city.trees, treeRows: world.city.treeRows, replaceZones });
     this.workers.push(w); this.busy.push(1);
   }
   setQuality(q: QualityPreset) {
