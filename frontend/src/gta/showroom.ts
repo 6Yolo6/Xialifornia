@@ -4,9 +4,10 @@ function studioEnvironment(renderer: THREE.WebGLRenderer, yaw: number) {
   const studio = new THREE.Scene();
   studio.background = new THREE.Color(0.17, 0.18, 0.21);
   const panels = [
-    { position: [-3.3, 3.8, 1.1], size: [6.8, 1.1], color: new THREE.Color(2.0, 1.78, 1.47) },
-    { position: [3.9, 2.6, -1.4], size: [6.2, 0.78], color: new THREE.Color(0.94, 1.24, 1.55) },
-    { position: [0.3, 5.0, 2.9], size: [3.2, 1.55], color: new THREE.Color(1.38, 1.38, 1.32) },
+    { position: [-3.3, 3.8, 1.1], size: [6.8, 1.1], color: new THREE.Color(2.15, 1.85, 1.48) },
+    { position: [3.9, 2.6, -1.4], size: [6.2, 0.78], color: new THREE.Color(0.92, 1.28, 1.62) },
+    { position: [0.3, 5.0, 2.9], size: [3.6, 1.55], color: new THREE.Color(1.48, 1.46, 1.40) },
+    { position: [0.0, 2.2, -4.6], size: [5.4, 0.55], color: new THREE.Color(1.65, 1.25, 0.85) },
     { position: [0, -3.3, 0], size: [10, 10], color: new THREE.Color(0.065, 0.059, 0.055) },
   ];
   const up = new THREE.Vector3(0, 1, 0);
@@ -73,6 +74,14 @@ export function displayPlinth(material: THREE.Material, foundation: THREE.Materi
   for (const [ringMaterial, profile] of rings) {
     plinth.add(new THREE.Mesh(new THREE.LatheGeometry(profile.map(([radius, height]) => new THREE.Vector2(radius, height)), 48), ringMaterial));
   }
+  // Subtle recessed showroom turntable LED halo strip
+  const ledRing = new THREE.Mesh(
+    new THREE.TorusGeometry(3.29, 0.016, 8, 64),
+    new THREE.MeshBasicMaterial({ color: 0xffe4b8, toneMapped: false })
+  );
+  ledRing.rotation.x = Math.PI / 2;
+  ledRing.position.y = 0.36;
+  plinth.add(ledRing);
 
   const contact = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 5.3), new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, toneMapped: false,

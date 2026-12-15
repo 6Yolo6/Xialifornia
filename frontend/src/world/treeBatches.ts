@@ -1,12 +1,23 @@
 import * as THREE from "three";
 
 const swapMatrix = new Float32Array(16);
+const swapColor = new Float32Array(3);
 
-function swapInstances(matrices: Float32Array, first: number, second: number) {
+function hash2(x: number, z: number) {
+  const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453123;
+  return s - Math.floor(s);
+}
+
+function swapInstances(matrices: Float32Array, colors: Float32Array | null, first: number, second: number) {
   if (first === second) return;
   swapMatrix.set(matrices.subarray(first * 16, first * 16 + 16));
   matrices.copyWithin(first * 16, second * 16, second * 16 + 16);
   matrices.set(swapMatrix, second * 16);
+  if (colors) {
+    swapColor.set(colors.subarray(first * 3, first * 3 + 3));
+    colors.copyWithin(first * 3, second * 3, second * 3 + 3);
+    colors.set(swapColor, second * 3);
+  }
 }
 
 function distanceSquared(matrices: Float32Array, index: number, camera: THREE.Vector3) {
@@ -27,6 +38,9 @@ export class TreeBatch {
     this.count = count;
     this.far = new THREE.InstancedMesh(proxy, material, count);
     this.far.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    // Pre-allocate instanceColor so far & near LODs share synced per-tree subtropical tinting
+    this.far.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3).fill(1), 3);
+    this.far.instanceColor.setUsage(THREE.DynamicDrawUsage);
   }
 
   update(camera: THREE.Vector3, shadows: boolean) {
@@ -37,23 +51,29 @@ export class TreeBatch {
     const bounds = far.boundingSphere!;
     if (far.count === this.count && bounds.center.distanceToSquared(camera) > (bounds.radius + 280) ** 2) return;
     const matrices = far.instanceMatrix.array as Float32Array;
+    const colors = far.instanceColor ? (far.instanceColor.array as Float32Array) : null;
     let changed = false;
     for (let index = far.count; index < this.count; index++) {
       if (distanceSquared(matrices, index, camera) <= 330 * 330) continue;
-      swapInstances(matrices, index, far.count++);
+      swapInstances(matrices, colors, index, far.count++);
       changed = true;
     }
     for (let index = far.count - 1; index >= 0; index--) {
       if (distanceSquared(matrices, index, camera) >= 270 * 270) continue;
-      swapInstances(matrices, index, --far.count);
+      swapInstances(matrices, colors, index, --far.count);
       changed = true;
     }
     if (!changed) return;
     far.visible = far.count > 0;
     far.instanceMatrix.needsUpdate = true;
+    if (far.instanceColor) far.instanceColor.needsUpdate = true;
     if (!this.near) {
       this.near = new THREE.InstancedMesh(this.detail, far.material, this.count);
       this.near.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      if (colors) {
+        this.near.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(this.count * 3).fill(1), 3);
+        this.near.instanceColor.setUsage(THREE.DynamicDrawUsage);
+      }
       far.parent!.add(this.near);
     }
     const near = this.near;
@@ -65,6 +85,12 @@ export class TreeBatch {
     near.instanceMatrix.clearUpdateRanges();
     near.instanceMatrix.addUpdateRange(0, near.count * 16);
     near.instanceMatrix.needsUpdate = true;
+    if (colors && near.instanceColor) {
+      near.instanceColor.array.set(colors.subarray(far.count * 3));
+      near.instanceColor.clearUpdateRanges();
+      near.instanceColor.addUpdateRange(0, near.count * 3);
+      near.instanceColor.needsUpdate = true;
+    }
     near.computeBoundingSphere();
     near.boundingSphere!.radius += 2;
   }
@@ -75,17 +101,56 @@ export function plantTrees(data: Float32Array, detail: THREE.BufferGeometry[], p
   for (let offset = 5; offset < data.length; offset += 6) counts[data[offset]]++;
   const batches = detail.map((geometry, kind) => counts[kind] ? new TreeBatch(geometry, proxy[kind], material, counts[kind]) : null);
   const matrix = new THREE.Matrix4();
+  const quat = new THREE.Quaternion();
+  const euler = new THREE.Euler();
+  const pos = new THREE.Vector3();
   const size = new THREE.Vector3();
+  const tint = new THREE.Color();
   for (let offset = 0; offset < data.length; offset += 6) {
-    const kind = data[offset + 5];
+    const x = data[offset];
+    const y = data[offset + 1];
+    const z = data[offset + 2];
     const scale = data[offset + 3];
-    matrix.makeRotationY(data[offset + 4]);
-    matrix.scale(size.setScalar(scale));
-    matrix.setPosition(data[offset], data[offset + 1], data[offset + 2]);
-    batches[kind]!.far.setMatrixAt(--counts[kind], matrix);
+    const yaw = data[offset + 4];
+    const kind = data[offset + 5];
+    const h1 = hash2(x * 0.13, z * 0.13);
+    const h2 = hash2(z * 0.19 + 11.3, x * 0.17 - 5.7);
+    const h3 = hash2(x * 0.07 - 3.1, z * 0.11 + 19.4);
+    // Subtle natural coastal wind-lean & organic aspect-ratio variation (zero extra draw calls)
+    const leanAmp = kind === 0 ? 0.085 : 0.055;
+    euler.set((h1 - 0.5) * leanAmp, yaw, (h2 - 0.5) * leanAmp, "YXZ");
+    quat.setFromEuler(euler);
+    const xzVar = 0.92 + h2 * 0.18;
+    const yVar = 0.90 + h1 * 0.22;
+    size.set(scale * xzVar, scale * yVar, scale * xzVar);
+    pos.set(x, y, z);
+    matrix.compose(pos, quat, size);
+
+    const slot = --counts[kind];
+    const far = batches[kind]!.far;
+    far.setMatrixAt(slot, matrix);
+    // Per-instance subtropical foliage palette variation:
+    // 0 = palm (sunlit olive to rich tropical emerald), 1 = banyan (deep shade green + occasional warm sunlit crown),
+    // 2 = mountain forest (varied pine/acacia hues), 3 = phoenix / bougainvillea-accented street canopy
+    if (kind === 0) {
+      tint.setRGB(0.88 + h1 * 0.22, 0.92 + h2 * 0.18, 0.80 + h3 * 0.20);
+    } else if (kind === 1) {
+      tint.setRGB(0.84 + h1 * 0.22, 0.88 + h2 * 0.20, 0.82 + h3 * 0.16);
+    } else if (kind === 2) {
+      tint.setRGB(0.80 + h1 * 0.26, 0.86 + h2 * 0.22, 0.78 + h3 * 0.20);
+    } else {
+      // Phoenix trees & occasional Xiamen Bougainvillea (三角梅) crimson-magenta canopy accents
+      if (h3 > 0.74) {
+        tint.setRGB(1.16, 0.78 + h1 * 0.14, 0.96 + h2 * 0.16);
+      } else {
+        tint.setRGB(0.92 + h1 * 0.18, 0.88 + h2 * 0.16, 0.84 + h3 * 0.14);
+      }
+    }
+    far.setColorAt(slot, tint);
   }
   const active = batches.filter((batch): batch is TreeBatch => batch !== null);
   for (const { far } of active) {
+    if (far.instanceColor) far.instanceColor.needsUpdate = true;
     far.computeBoundingSphere();
     far.boundingSphere!.radius += 2;
     group.add(far);

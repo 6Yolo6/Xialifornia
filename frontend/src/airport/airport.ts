@@ -157,8 +157,14 @@ export class Airport {
     const arc = (a0: number, len: number, color: number) => { const geo = new THREE.CylinderGeometry(r, r, L, 20, 1, true, a0, len); geo.rotateX(HALF); const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color, side: THREE.BackSide })); m.position.set(0, 3.6, 0.5); grp.add(m); };
     arc(Math.PI * 2 - 1.72, 3.44, 0xdfe4ea); arc(2.05, Math.PI * 2 - 4.1, 0xf4f6f8);
     S.box(0x39424e, 3.5, 0.08, L, 0, FL - 0.04, 0.5).box(0x2f6fb0, 0.5, 0.02, L, 0, FL + 0.01, 0.5).box(0xcdd3da, 3.9, 3, 0.15, 0, 4.2, 12).box(0xcdd3da, 3.9, 3, 0.15, 0, 4.2, -11).box(0xfff4dc, 0.25, 0.04, L, 0, 5.52, 0.5);
-    for (let z = -10.6; z <= 11.6; z += 0.92) for (const sx of [-1, 1]) S.box(0xdfe4ea, 0.1, 0.62, 0.42, sx * 1.86, 4.2, z);
-    for (const sx of [-1, 1]) S.box(0xe9edf1, 0.9, 0.3, L, sx * 1.25, 5.25, 0.5);
+    for (let z = -10.6; z <= 11.6; z += 0.92) for (const sx of [-1, 1]) {
+      S.box(0xdfe4ea, 0.1, 0.62, 0.42, sx * 1.86, 4.2, z)
+        .box(0x162636, 0.04, 0.36, 0.24, sx * 1.81, 4.22, z);
+    }
+    for (const sx of [-1, 1]) {
+      S.box(0xe9edf1, 0.9, 0.3, L, sx * 1.25, 5.25, 0.5)
+        .box(0x7cc8ff, 0.05, 0.04, L - 0.8, sx * 0.82, 5.14, 0.5);
+    }
     let n = 0;
     for (let z = -10; z <= 10.6; z += 0.95) for (const x of [-1.45, -1.0, -0.55, 0.55, 1.0, 1.45]) {
       S.box(0x27496d, 0.4, 0.14, 0.46, x, FL + 0.44, z).box(0x27496d, 0.4, 0.82, 0.1, x, FL + 0.88, z - 0.26).box(0xe9edf1, 0.3, 0.14, 0.03, x, FL + 1.2, z - 0.2);

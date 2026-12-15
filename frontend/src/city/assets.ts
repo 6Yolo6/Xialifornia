@@ -159,6 +159,14 @@ function finalizeGlbScene(root: THREE.Group, opts: CloneOpts, inPlace: boolean):
       matMap.set(m, out);
       const std = out as THREE.MeshStandardMaterial;
       if (std.isMeshStandardMaterial) {
+        if (std.map) std.map.anisotropy = Math.max(std.map.anisotropy || 1, 4);
+        if (std.normalMap) std.normalMap.anisotropy = Math.max(std.normalMap.anisotropy || 1, 4);
+        // Enhance PBR material separation on hero GLBs (Twin Towers sail glass, steel bridges vs stone/brick)
+        if (std.metalness > 0.35 || std.roughness < 0.34) {
+          std.envMapIntensity = Math.max(std.envMapIntensity || 1.0, 1.18);
+        } else if (std.roughness > 0.72 && std.metalness < 0.12) {
+          std.envMapIntensity = Math.min(std.envMapIntensity || 1.0, 0.78);
+        }
         if (opts.paint !== undefined && std.name.startsWith("body_paint")) {
           std.color.setHex(opts.paint);
         }
@@ -371,10 +379,10 @@ export class DynamicSkyEnv {
     this.lastOvercast = overcast;
     const u = this.skyMat.uniforms;
     u.uSunDir.value.copy(sunDir);
-    u.uSunCol.value.copy(sunCol).multiplyScalar(0.65);
-    u.uZenith.value.copy(ambSky).multiplyScalar(1.55);
-    u.uHorizon.value.copy(fogCol).multiplyScalar(1.18);
-    u.uSea.value.copy(fogCol).multiplyScalar(0.38);
+    u.uSunCol.value.copy(sunCol).multiplyScalar(0.72);
+    u.uZenith.value.copy(ambSky).multiplyScalar(1.58);
+    u.uHorizon.value.copy(fogCol).multiplyScalar(1.22);
+    u.uSea.value.copy(fogCol).multiplyScalar(0.34).lerp(new THREE.Color(0.09, 0.34, 0.44), (1 - night) * 0.45);
     u.uNight.value = night;
     const next = this.pmrem.fromScene(this.envScene, 0.04);
     scene.environment = next.texture;

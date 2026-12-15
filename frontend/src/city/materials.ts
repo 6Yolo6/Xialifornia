@@ -51,8 +51,11 @@ void main() {
   vec3 n = vec3(0.0, 1.0, 0.0);
   if (cls < 6.5) {
     float baseTone = cls > 4.5 ? 0.115 : 0.084;
-    float wear = 1.0 - 0.12 * exp(-sq((abs(x) - width * 0.24) * 1.4));
-    alb = vec3(baseTone) * nz * mix(1.0, grain, nearD) * wear * vec3(0.98, 0.99, 1.05);
+    float track = exp(-sq((abs(x) - width * 0.24) * 1.4));
+    float wear = 1.0 - 0.13 * track;
+    float tarSeam = smoothstep(0.96, 0.995, abs(sin(v * 0.17 + vnoise(vW.xz * 0.25) * 4.0))) * nearD;
+    alb = vec3(baseTone) * nz * mix(1.0, grain, nearD) * wear * (1.0 - 0.16 * tarSeam) * vec3(0.98, 0.99, 1.05);
+    gloss = mix(0.32, 0.44, track * 0.75 + tarSeam * 0.25);
     n = normalize(vec3((vnoise(vW.xz * 12.0) - 0.5) * 0.07 * nearD, 1.0, (vnoiseG(vW.xz * 12.0) - 0.5) * 0.07 * nearD));
     float line = 0.0, yellow = 0.0;
     float aa = 0.03 + dist * 0.0005;
@@ -129,13 +132,16 @@ void main() {
     float gap = mix(0.86, smoothstep(0.0, 0.09, plankV) * smoothstep(1.0, 0.91, plankV), plankFade);
     float woodVar = 0.86 + 0.28 * vnoise(vec2(plankIdx * 1.7, floor((x + 4.0) / 1.8) * 3.1));
     float fiber = 0.94 + 0.12 * vnoiseG(vec2(x * 9.0, plankIdx * 2.3));
-    vec3 teak = mix(vec3(0.36, 0.22, 0.12), vec3(0.47, 0.30, 0.16), woodVar * 0.75);
-    alb = teak * fiber * (0.25 + 0.75 * gap);
+    vec3 teak = mix(vec3(0.36, 0.22, 0.12), vec3(0.49, 0.31, 0.16), woodVar * 0.78);
+    // Subtle sun-bleached coastal boardwalk patina & hidden joist fastener line
+    float sunBleach = 0.08 * smoothstep(0.2, 0.9, vnoise(vW.xz * 0.18));
+    float joist = (1.0 - smoothstep(0.0, 0.06, abs(fract((x + 4.0) / 1.8) - 0.5))) * 0.14 * plankFade;
+    alb = mix(teak, vec3(0.56, 0.45, 0.34), sunBleach) * fiber * (0.25 + 0.75 * gap) * (1.0 - joist);
     float trim = 1.0 - smoothstep(0.11, 0.15, width * 0.5 - abs(x));
     alb = mix(alb, vec3(0.28, 0.17, 0.09), trim * 0.65);
     n = normalize(vec3(0.0, 1.0, (step(0.92, plankV) - step(plankV, 0.08)) * 0.22 * plankFade));
     lampF = 0.8 * exp(-sq((fract(v / 26.0) - 0.5) * 3.6));
-    gloss = 0.16;
+    gloss = 0.20;
   } else if (cls < 23.5) {
     float gPat = fbm3(vW.xz * 0.55);
     alb = mix(vec3(0.10, 0.24, 0.075), vec3(0.20, 0.38, 0.12), gPat) * (0.86 + 0.28 * grain);
@@ -304,12 +310,28 @@ void main() {
       col *= mix(1.0, 0.91, pilaster * (0.4 + 0.45 * hist));
       if (hist > 0.5 && nearB > 0.05) {
         float cornice = 1.0 - smoothstep(0.0, 0.08, abs(f.y - 0.94));
-        col = mix(col, col * 1.14 + vec3(0.04), cornice * nearB * 0.65);
+        col = mix(col, col * 1.16 + vec3(0.045, 0.04, 0.03), cornice * nearB * 0.70);
+        // Minnan red-brick running-bond masonry (闽南红砖/燕尾古厝肌理) on warm brick-toned historic facades
+        if (vC.r > vC.b * 1.12) {
+          float bRow = floor(vFac.y * 5.5);
+          vec2 bUv = vec2(fract(vFac.x * 2.4 + mod(bRow, 2.0) * 0.5), fract(vFac.y * 5.5));
+          float mortar = smoothstep(0.0, 0.09, bUv.x) * smoothstep(0.0, 0.14, bUv.y);
+          float brickTone = 0.88 + 0.24 * h21(vec2(floor(vFac.x * 2.4 + mod(bRow, 2.0) * 0.5), bRow));
+          col = mix(col * vec3(0.76, 0.74, 0.70), col * brickTone, mix(1.0, mortar, nearB * 0.65));
+        }
       }
       float podium = 1.0 - smoothstep(3.4, 3.8, vFac.y);
       float awning = smoothstep(3.1, 3.35, vFac.y) * (1.0 - smoothstep(3.55, 3.8, vFac.y));
       col = mix(col, col * vec3(0.78, 0.77, 0.75), podium * 0.45);
-      col *= mix(1.0, 0.55, awning * nearB);
+      col *= mix(1.0, 0.52, awning * nearB);
+      // Nanyang arcade (南洋骑楼) arched colonnade recess & warm corridor light on ground floor
+      if (hist > 0.5 && podium > 0.05 && nearB > 0.05) {
+        float archX = (f.x - 0.5) * 2.0;
+        float archH = 2.15 + sqrt(max(0.0, 1.0 - archX * archX * 1.65)) * 0.85;
+        float inArch = step(abs(archX), 0.74) * (1.0 - smoothstep(archH - 0.12, archH + 0.06, vFac.y)) * step(0.1, vFac.y);
+        col *= mix(1.0, 0.34, inArch * podium * nearB);
+        emis += vec3(1.0, 0.72, 0.36) * inArch * podium * nearB * uNight * 0.48;
+      }
 
       vec2 lo = mix(vec2(0.19, 0.26), vec2(0.05, 0.13), modernGlass);
       vec2 hi = mix(vec2(0.81, 0.83), vec2(0.95, 0.92), modernGlass);
@@ -337,8 +359,16 @@ void main() {
       float curtain = smoothstep(blindH - 0.08, blindH + 0.08, wuv.y);
       float roomTone = h21(id + vec2(7.0, 2.0));
       vec3 warm = mix(vec3(1.0, 0.62, 0.26), mix(vec3(1.0, 0.86, 0.64), vec3(0.68, 0.84, 1.0), step(0.76, roomTone)), clamp(step(0.42, roomTone) + glassy * 0.35, 0.0, 1.0));
-      vec3 R = reflect(-V, n); R.y = abs(R.y);
-      float fr = 0.08 + 0.92 * powS(1.0 - max(dot(n, V), 0.0), 4.0);
+      // Per-pane micro normal tilt on curtain-wall glass for authentic architectural reflection break-up
+      vec3 paneN = n;
+      if (modernGlass > 0.25 && nearB > 0.05) {
+        vec3 pT = normalize(vec3(-n.z, 0.0, n.x) + vec3(1e-5, 0.0, 0.0));
+        float tiltU = (h21(id + vec2(rnd * 13.0, 5.1)) - 0.5) * 0.075 * modernGlass * nearB;
+        float tiltV = (h21(id + vec2(9.7, rnd * 23.0)) - 0.5) * 0.055 * modernGlass * nearB;
+        paneN = normalize(n + pT * tiltU + vec3(0.0, 1.0, 0.0) * tiltV);
+      }
+      vec3 R = reflect(-V, paneN); R.y = abs(R.y);
+      float fr = 0.08 + 0.92 * powS(1.0 - max(dot(paneN, V), 0.0), 4.0);
       float paraFade = 1.0 - smoothstep(140.0, 340.0, dist);
       float parallaxWeight = paraFade * smoothstep(0.10, 0.20, pane);
       vec3 roomCol = mix(vec3(0.035, 0.05, 0.075), vec3(0.11, 0.10, 0.09), curtain * 0.45) * (uAmbSky + uSunColor * 0.25 + 0.08);
@@ -349,11 +379,13 @@ void main() {
         roomCol = mix(roomCol, pRoom, parallaxWeight);
       }
       vec3 skyRefl = skyBase(R, uSunDir) * mix(1.0, 0.68, uNight * 0.5);
-      float reflAmt = mix(0.24 + 0.58 * fr, 0.12 + 0.28 * fr, lit * uNight);
-      vec3 glass = mix(roomCol, skyRefl, reflAmt) + uSunColor * powS(max(dot(R, uLightDir), 0.0), 36.0) * (0.95 - 0.5 * lit * uNight);
+      float reflAmt = mix(0.28 + 0.60 * fr, 0.12 + 0.28 * fr, lit * uNight);
+      vec3 glass = mix(roomCol, skyRefl, reflAmt) + uSunColor * powS(max(dot(R, uLightDir), 0.0), 42.0) * (1.15 - 0.55 * lit * uNight);
       glass *= (1.0 - lintelSh);
       col = mix(col, glass, pane * mix(0.35, 1.0, lod) * mix(0.84, 1.0, modernGlass));
-      col = mix(col, shade(mix(vec3(0.16, 0.18, 0.20), vec3(0.32, 0.34, 0.36), modernGlass), n), frameMask * nearB * 0.88);
+      vec3 mullionCol = shade(mix(vec3(0.16, 0.18, 0.20), vec3(0.38, 0.42, 0.46), modernGlass), n);
+      mullionCol += uSunColor * powS(max(dot(reflect(-V, n), uLightDir), 0.0), 22.0) * 0.32 * modernGlass;
+      col = mix(col, mullionCol, frameMask * nearB * 0.88);
       float roomGlow = (0.45 + 0.55 * (1.0 - curtain * 0.55)) * (0.72 + 0.28 * sin(wuv.y * 3.14159));
       emis += warm * pane * lit * roomGlow * mix(1.05, 0.44, paraFade) * mix(0.55, 1.0, lod) + warm * frac * 0.09 * (1.0 - lod) * step(3.6, vFac.y);
       // 夜间街道底商与路灯向上漫反射暖光，赋予城市峡谷真实光影层次
@@ -393,7 +425,11 @@ void main() {
   float ph = uTime * (1.2 + ws * 0.09) + w.x * 0.07 + w.z * 0.05;
   vec2 bend = uWind.xy * (ws * 0.012 * (1.0 + 0.6 * sin(ph)) + 0.015 * sin(ph * 1.7)) * s * s;
   w.xz += bend * 6.0; w.y -= length(bend) * 2.0 * s;
-  vC = color; vS = sway; vW = w.xyz; vN = normalize(mat3(m) * normal);
+  vC = color;
+  #ifdef USE_INSTANCING_COLOR
+  vC *= instanceColor;
+  #endif
+  vS = sway; vW = w.xyz; vN = normalize(mat3(m) * normal);
   gl_Position = projectionMatrix * viewMatrix * w;
 }`;
 const TREE_F = /* glsl */ `
@@ -411,13 +447,15 @@ void main() {
     float crownAO = mix(0.58, 1.18, clamp(vS, 0.0, 1.0)) * mix(0.76, 1.14, n.y * 0.5 + 0.5);
     float leafMicro = 0.82 + 0.34 * vnoise(vW.xz * 2.25 + vW.y * 1.35) + 0.10 * (vnoiseG(vW.xz * 5.8) - 0.5);
     float dapple = clamp(leafMicro, 0.70, 1.24);
-    vec3 leafAlb = vC * crownAO * dapple;
+    // Subtle vertical bark crevice shading on trunks/roots (vS < 0.22)
+    float barkCrevice = mix(0.76 + 0.32 * vnoise(vec2(atan(n.z, n.x) * 4.5, vW.y * 2.8)), 1.0, smoothstep(0.14, 0.26, vS));
+    vec3 leafAlb = vC * crownAO * dapple * barkCrevice;
     vec3 amb = mix(uAmbGround, uAmbSky, n.y * 0.5 + 0.5) + vec3(0.05, 0.05, 0.065) * uNight;
     col = leafAlb * (uSunColor * nl * sh + amb * (0.94 + 0.12 * n.y));
     // 叶片逆光次表面散射（SSS）与日光微蜡质光泽
-    float backLit = powS(max(dot(normalize(toF + vec3(1e-5)), uLightDir), 0.0), 3.2);
-    vec3 sssTint = leafAlb * vec3(1.18, 1.24, 0.72);
-    col += sssTint * uSunColor * backLit * (0.58 + 0.35 * sh) * step(0.20, vS);
+    float backLit = powS(max(dot(normalize(toF + vec3(1e-5)), uLightDir), 0.0), 2.8);
+    vec3 sssTint = leafAlb * vec3(1.22, 1.28, 0.68);
+    col += sssTint * uSunColor * backLit * (0.64 + 0.36 * sh) * smoothstep(0.18, 0.36, vS);
     vec3 H = normalize(uLightDir + V);
     float leafSpec = powS(max(dot(n, H), 0.0), 28.0) * (0.08 + 0.18 * uWet) * step(0.22, vS) * sh;
     col += uSunColor * leafSpec;
@@ -471,13 +509,20 @@ void main() {
   vec3 n = normalize(vN + vec3(1e-5));
   vec3 toF = vW - cameraPosition;
   vec3 col = shade(vC * 0.80, n);
-  if (abs(n.y) < 0.5 && uNight > 0.04) {
-    float band = step(0.45, fract(vW.y / 6.5)) * step(0.25, fract((vW.x + vW.z) / 9.0));
-    float sparkle = 0.55 + 0.45 * vnoise(floor(vec2((vW.x + vW.z) * 0.12, vW.y * 0.16)));
-    vec3 winCol = mix(vec3(1.0, 0.72, 0.36), vec3(0.78, 0.88, 1.0), step(0.65, sparkle));
-    col += winCol * uNight * band * sparkle * 0.55;
-    // 顶部暖金天际线轮廓冠灯
-    col += vec3(1.0, 0.78, 0.42) * uNight * smoothstep(0.94, 0.99, vH) * 1.15;
+  if (abs(n.y) < 0.5) {
+    // Daytime coastal skyscraper glass glint across Lujiang Strait
+    vec3 Vh = normalize(-toF + vec3(1e-5));
+    vec3 Rh = reflect(-Vh, n);
+    float glint = powS(max(dot(Rh, uLightDir), 0.0), 26.0) * (1.0 - uNight) * smoothstep(0.25, 0.95, vH);
+    col += uSunColor * glint * 0.42;
+    if (uNight > 0.04) {
+      float band = step(0.45, fract(vW.y / 6.5)) * step(0.25, fract((vW.x + vW.z) / 9.0));
+      float sparkle = 0.55 + 0.45 * vnoise(floor(vec2((vW.x + vW.z) * 0.12, vW.y * 0.16)));
+      vec3 winCol = mix(vec3(1.0, 0.72, 0.36), vec3(0.78, 0.88, 1.0), step(0.65, sparkle));
+      col += winCol * uNight * band * sparkle * 0.55;
+      // 顶部暖金天际线轮廓冠灯
+      col += vec3(1.0, 0.78, 0.42) * uNight * smoothstep(0.94, 0.99, vH) * 1.15;
+    }
   }
   col = applyFog(col, toF);
   gl_FragColor = vec4(safeHDR(col), 1.0);
