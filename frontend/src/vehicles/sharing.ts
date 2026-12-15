@@ -19,7 +19,7 @@ const CELL = 512;
 export class Sharing {
   name = "sharing"; docks: Dock[] = []; rental: Rental | null = null; near: Dock[] = []; log: { time: string; text: string; fee: number }[] = [];
   private grid = new Map<number, Dock[]>(); private t = 0; private root = new THREE.Group();
-  private inst: Record<string, THREE.InstancedMesh> = {}; private m4 = new THREE.Matrix4(); private q = new THREE.Quaternion(); private v3 = new THREE.Vector3(); private one = new THREE.Vector3(1, 1, 1); private up = new THREE.Vector3(0, 1, 0);
+  private inst: Record<string, THREE.InstancedMesh> = {}; private m4 = new THREE.Matrix4(); private q = new THREE.Quaternion(); private leanQ = new THREE.Quaternion(); private v3 = new THREE.Vector3(); private one = new THREE.Vector3(1, 1, 1); private up = new THREE.Vector3(0, 1, 0); private zAxis = new THREE.Vector3(0, 0, 1);
 
   constructor(private g: Game) {
     this.generate();
@@ -87,7 +87,10 @@ export class Sharing {
     if (g.vehicles.current) return false;
     if (g.weather.outdoorSuspended) { store.toast("台风天气：共享单车 / 电动车暂停解锁（游戏模拟规则）。", "warn"); return false; }
     if (g.money < S.minBalance) { store.toast(`余额不足 ¥${S.minBalance}，无法解锁。`, "warn"); return false; }
-    const [x, z] = this.spot(d, kind), v = g.vehicles.addShared(kind, x, z, d.face, P.name, P.color);
+    const [sx, sz] = this.spot(d, kind);
+    const sp = { x: sx, z: sz };
+    g.world.collide(sp, 0.55);
+    const v = g.vehicles.addShared(kind, sp.x, sp.z, d.face, P.name, P.color);
     if (kind === "ebike") v.battery = 0.55 + Math.random() * 0.45;
     this.rental = { kind, v, sec: 0, odo0: v.odo, from: d.name, startHour: g.weather.hour };
     g.vehicles.enter(v);
@@ -118,7 +121,7 @@ export class Sharing {
     this.t -= dt; if (this.t > 0) return; this.t = 0.5;
     this.near = this.docksNear(p.x, p.z, S.showRadius).slice(0, 28);
     const I = this.inst; let nb = 0, ne = 0, n = 0;
-    const put = (m: THREE.InstancedMesh, i: number, x: number, y: number, z: number, yaw: number, lean = 0) => { this.q.setFromAxisAngle(this.up, yaw); if (lean) this.q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), lean)); this.m4.compose(this.v3.set(x, y, z), this.q, this.one); m.setMatrixAt(i, this.m4); };
+    const put = (m: THREE.InstancedMesh, i: number, x: number, y: number, z: number, yaw: number, lean = 0) => { this.q.setFromAxisAngle(this.up, yaw); if (lean) { this.leanQ.setFromAxisAngle(this.zAxis, lean); this.q.multiply(this.leanQ); } this.m4.compose(this.v3.set(x, y, z), this.q, this.one); m.setMatrixAt(i, this.m4); };
     for (const d of this.near) {
       for (let i = 0; i < S.bikesPerDock + S.ebikesPerDock; i++) { const [x, z] = this.slot(d, i), eb = i >= S.bikesPerDock; put(eb ? I.ebike : I.bicycle, eb ? ne++ : nb++, x, d.y + 0.02, z, d.face, 0.14); }
       put(I.pad, n, d.x, d.y, d.z, d.yaw + Math.PI / 2); const s = Math.sin(d.yaw), c = Math.cos(d.yaw); put(I.sign, n, d.x + s * 4.19, d.y + 2.45, d.z + c * 4.19, d.yaw); n++;
