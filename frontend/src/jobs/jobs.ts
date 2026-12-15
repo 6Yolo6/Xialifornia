@@ -86,14 +86,17 @@ export class Jobs {
     }
     g.nav.set({ x: o.pickup.x, z: o.pickup.z, name: o.pickup.name, radius: 24 }, true); this.bind(); return true;
   }
-  cancel() {
+  cancel(quiet = false) {
     const o = this.order;
-    if (o) { this.streak[o.job] = 0; this.g.addMoney(-5, "取消订单违约金"); this.clearOrder(); }
+    if (o) {
+      if (!quiet) { this.streak[o.job] = 0; this.g.addMoney(-5, "取消订单违约金"); }
+      this.clearOrder();
+    }
     if (this.commute) {
       const inHome = this.commute.stage === "home";
       const homePos = this.commute.home;
       this.commute = null; this.g.sys.metro.setItinerary(null); this.g.sys.metro.onArrive = null; this.leaveRoom();
-      if (inHome && homePos) {
+      if (inHome && homePos && !quiet) {
         const r = this.nearRoad(homePos.x, homePos.z, "foot", 300);
         this.g.player.teleport(r ? r.x : homePos.x, r ? r.z : homePos.z);
       }

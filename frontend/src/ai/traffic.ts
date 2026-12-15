@@ -2,9 +2,15 @@
 import * as THREE from "three";
 import type { Game } from "../game/Game";
 import type { QualityPreset } from "../game/config";
+import { env } from "../game/env";
 import { F, Mode } from "../world/WorldData";
 
-export interface Agent { a: number; b: number; way: number; t: number; len: number; v: number; vmax: number; x: number; y: number; z: number; dx: number; dz: number; kind: number; col: number; alive: boolean; hold: number; lane: number; laneOff: number; yieldT: number }
+export interface Agent {
+  a: number; b: number; way: number; t: number; len: number; v: number; vmax: number;
+  x: number; y: number; z: number; dx: number; dz: number; yaw: number; pitch: number;
+  kind: number; col: number; alive: boolean; hold: number; lane: number; laneOff: number;
+  yieldT: number; stop: boolean; stuckT: number;
+}
 const CAR_COLS = [0xf2f2f2, 0x1d1f23, 0x8d949c, 0xb3261e, 0x1f4e9c, 0xe8c31a, 0x2e7d5b, 0xffffff, 0x565b63];
 const RIDER_COLS = [0xf6c21c, 0x1f7ae0, 0xf6c21c, 0x2fb37a, 0xe8541d]; // 黄/蓝骑手箱为主
 
@@ -52,15 +58,38 @@ export class Traffic {
   }
   private setEdge(ag: Agent, a: number, b: number, way: number) { const n = this.g.world.nodes, dx = n[b * 3] - n[a * 3], dz = n[b * 3 + 1] - n[a * 3 + 1], l = Math.hypot(dx, dz) || 1; ag.a = a; ag.b = b; ag.way = way; ag.len = l; ag.dx = dx / l; ag.dz = dz / l; }
   private usable(way: number, rev: boolean, mode: Mode) { const w = this.g.world, f = w.wayFlags[way], c = w.wayClass[way]; if (!w.allows(way, mode)) return false; if (mode === "car") return c <= 6 && !(rev && f & F.oneway); return c <= 9 && !(f & F.steps) && c !== 0; }
+  private isLaneClear(ag: Agent, targetLane: number, list: Agent[]): boolean {
+    const shift = (targetLane - ag.lane) * 3.1;
+    for (const o of list) {
+      if (o === ag || !o.alive || Math.abs(o.y - ag.y) > 3.2) continue;
+      const fx = o.x - ag.x, fz = o.z - ag.z;
+      const f = fx * ag.dx + fz * ag.dz;
+      if (f < -7.5 || f > 11.5) continue;
+      const rightLat = -fx * ag.dz + fz * ag.dx;
+      if (Math.abs(rightLat - shift) < 2.2) return false;
+    }
+    return true;
+  }
   private spawn(mode: Mode): Agent | null {
     const g = this.g, w = g.world, pp = g.player.pos, ang = Math.random() * 6.283, r = 160 + Math.random() * 420, x = pp.x + Math.cos(ang) * r, z = pp.z + Math.sin(ang) * r;
-    const hit = w.nearestRoad(x, z, mode, 140, (wy) => this.usable(wy, false, mode) && (mode === "car" ? w.wayClass[wy] <= 5 : true)); if (!hit || Math.hypot(hit.x - pp.x, hit.z - pp.z) < 90) return null;
+    const hit = w.nearestRoad(x, z, mode, 140, (wy) => this.usable(wy, false, mode) && (mode === "car" ? w.wayClass[wy] <= 5 : true));
+    if (!hit || Math.hypot(hit.x - pp.x, hit.z - pp.z) < 90) return null;
+    if (w.districtAt(hit.x, hit.z) === "gulangyu" || hit.y < env.uSea.value + 0.15) return null;
     const rev = !(w.wayFlags[hit.way] & F.oneway) && Math.random() < 0.5;
     const multi = mode === "car" && w.wayWidth[hit.way] / 8 >= 11;
     const lane = multi && Math.random() < 0.45 ? 1 : 0;
     const emerg = mode === "car" ? (Math.random() < 0.08 ? 1 : Math.random() < 0.05 ? 2 : 0) : 0;
-    const ag: Agent = { a: 0, b: 0, way: 0, t: 0, len: 1, v: 0, vmax: 0, x: hit.x, y: hit.y, z: hit.z, dx: 0, dz: 1, kind: emerg, col: 0, alive: true, hold: 0, lane, laneOff: lane * 3.1, yieldT: 0 };
+    const ag: Agent = { a: 0, b: 0, way: 0, t: 0, len: 1, v: 0, vmax: 0, x: hit.x, y: hit.y, z: hit.z, dx: 0, dz: 1, yaw: 0, pitch: 0, kind: emerg, col: 0, alive: true, hold: 0, lane, laneOff: lane * 3.1, yieldT: 0, stop: false, stuckT: 0 };
     this.setEdge(ag, rev ? hit.b : hit.a, rev ? hit.a : hit.b, hit.way); ag.t = (rev ? 1 - hit.t : hit.t) * ag.len;
+    ag.yaw = Math.atan2(ag.dx, ag.dz);
+    const baseOff = mode === "car" ? Math.min(3.2, w.wayWidth[ag.way] / 32 + 0.4) * (w.wayFlags[ag.way] & F.oneway ? 0 : 1) : Math.max(1.2, w.wayWidth[ag.way] / 16 - 1.1);
+    const off = baseOff + (mode === "car" ? ag.laneOff : 0);
+    ag.x = hit.x - ag.dz * off; ag.z = hit.z + ag.dx * off;
+    const list = mode === "car" ? this.cars : this.riders;
+    const minSep = mode === "car" ? 14 : 6;
+    for (const o of list) {
+      if (Math.hypot(o.x - ag.x, o.z - ag.z) < minSep && Math.abs(o.y - ag.y) < 3.5) return null;
+    }
     const cls = w.wayClass[hit.way]; ag.vmax = mode === "car" ? [22, 19, 14, 12, 10, 7, 5][cls] ?? 6 : 6.5 + Math.random() * 3; ag.v = ag.vmax * 0.7;
     if (emerg === 1) { ag.col = 0xeef3fa; ag.vmax *= 1.18; }
     else if (emerg === 2) { ag.col = 0xfff5f5; ag.vmax *= 1.14; }
@@ -68,8 +97,15 @@ export class Traffic {
     return ag;
   }
   honkAt(pos: THREE.Vector3) {
+    const w = this.g.world;
     for (const a of this.cars) {
-      if (Math.hypot(a.x - pos.x, a.z - pos.z) < 28) { a.yieldT = 1.6; a.lane = a.lane ? 0 : 1; }
+      if (Math.hypot(a.x - pos.x, a.z - pos.z) < 28) {
+        a.yieldT = 1.6;
+        if (w.wayWidth[a.way] / 8 >= 11) {
+          const nextLane = a.lane ? 0 : 1;
+          if (this.isLaneClear(a, nextLane, this.cars)) a.lane = nextLane;
+        }
+      }
     }
   }
   nearestCar(pos: THREE.Vector3, maxD = 5.2): Agent | null {
@@ -83,28 +119,39 @@ export class Traffic {
   hijack(a: Agent): { x: number; z: number; yaw: number; col: number; kind: "car" | "suv" | "sports" } {
     a.alive = false;
     const pick = a.col === 0xb3261e || a.col === 0xe8c31a ? "sports" : a.col === 0x1d1f23 || a.col === 0x2e7d5b ? "suv" : "car";
-    return { x: a.x, z: a.z, yaw: Math.atan2(a.dx, a.dz), col: a.col, kind: pick };
+    return { x: a.x, z: a.z, yaw: a.yaw, col: a.col, kind: pick };
   }
   private advance(ag: Agent, dt: number, mode: Mode, list: Agent[]) {
     const g = this.g, w = g.world, n = w.nodes, pp = g.player.pos;
     let lim = ag.vmax * (mode === "car" ? g.trafficFactor() : 1 - g.weather.cur.rain * 0.3);
     if (ag.yieldT > 0) { ag.yieldT -= dt; lim *= 0.45; }
-    ag.hold -= dt; if (ag.hold <= 0) { ag.hold = 0.25; (ag as any).stop = this.redAhead(ag); }
-    if ((ag as any).stop && ag.kind === 0) lim = 0;
-    // 跟车、多车道超车变道与避让玩家
+    ag.hold -= dt; if (ag.hold <= 0) { ag.hold = 0.25; ag.stop = this.redAhead(ag); }
+    if (ag.stop && ag.kind === 0) lim = 0;
+    // 跟车、安全变道超车、无信号路口让行与避让玩家
     const gap = mode === "car" ? 9 : 4;
     const multi = mode === "car" && w.wayWidth[ag.way] / 8 >= 11;
     for (const o of list) {
-      if (o === ag) continue;
+      if (o === ag || !o.alive || Math.abs(o.y - ag.y) > 3.2) continue;
       const fx = o.x - ag.x, fz = o.z - ag.z, f = fx * ag.dx + fz * ag.dz;
-      if (f > 0.5 && f < gap + ag.v * 1.2 && Math.abs(fx * ag.dz - fz * ag.dx) < 1.7 && o.dx * ag.dx + o.dz * ag.dz > 0.3) {
-        if (multi && o.v < ag.vmax * 0.72 && f > 6 && ag.hold < 0.08) ag.lane = ag.lane ? 0 : 1;
-        lim = Math.min(lim, Math.max(0, o.v - 0.5) * (f / (gap + 2)));
+      const rightLat = -fx * ag.dz + fz * ag.dx, absLat = Math.abs(rightLat);
+      const dot = o.dx * ag.dx + o.dz * ag.dz;
+      if (f > 0.5 && f < gap + ag.v * 1.2 && absLat < 1.85 && dot > 0.35) {
+        if (multi && o.v < ag.vmax * 0.72 && f > 6 && ag.hold < 0.08) {
+          const nextLane = ag.lane ? 0 : 1;
+          if (this.isLaneClear(ag, nextLane, list)) ag.lane = nextLane;
+        }
+        const safeV = f < (mode === "car" ? 5.2 : 2.6) ? 0 : Math.max(0, o.v - 0.5) * (f / (gap + 2));
+        lim = Math.min(lim, safeV);
+      } else if (mode === "car" && Math.abs(dot) <= 0.35 && f > 1.2 && f < 13 + ag.v * 0.55 && absLat < 5.2) {
+        const oFwd = (ag.x - o.x) * o.dx + (ag.z - o.z) * o.dz;
+        if (oFwd > -4.5 && oFwd < 13 && (o.kind > 0 || o.v > 0.8) && (o.kind > 0 || oFwd < f + 2.5 || rightLat > 0)) {
+          lim = Math.min(lim, f < 5.8 ? 0 : 1.4);
+        }
       }
     }
     {
       const fx = pp.x - ag.x, fz = pp.z - ag.z, f = fx * ag.dx + fz * ag.dz, lat = Math.abs(fx * ag.dz - fz * ag.dx);
-      if (f > 0 && f < gap + 3 + ag.v && lat < 2.2 && Math.abs(pp.y - ag.y) < 3) lim = 0;
+      if (f > 0 && f < gap + 3 + ag.v && lat < 2.3 && Math.abs(pp.y - ag.y) < 3) lim = 0;
       if (mode === "car" && this.bumpCd <= 0 && Math.hypot(fx, fz) < 2.7 && Math.abs(pp.y - ag.y) < 2.4 && g.vehicles.current && Math.abs(g.vehicles.current.speed) > 12) {
         this.bumpCd = 2.2;
         g.vehicles.current.speed *= 0.45;
@@ -112,13 +159,25 @@ export class Traffic {
         g.sys.gta?.onTrafficCrash?.();
       }
     }
-    ag.v += Math.max(-9 * dt, Math.min(2.6 * dt, lim - ag.v)); if (ag.v < 0) ag.v = 0; ag.t += ag.v * dt;
+    ag.v += Math.max(-9.5 * dt, Math.min(2.8 * dt, lim - ag.v)); if (ag.v < 0) ag.v = 0; ag.t += ag.v * dt;
+    if (ag.v < 0.35 && !ag.stop) {
+      ag.stuckT += dt;
+      if (ag.stuckT > 7 && multi) {
+        const nextLane = ag.lane ? 0 : 1;
+        if (this.isLaneClear(ag, nextLane, list)) { ag.lane = nextLane; ag.stuckT = 2; }
+      }
+      if (ag.stuckT > 14 && Math.hypot(ag.x - pp.x, ag.z - pp.z) > 55) { ag.alive = false; return; }
+    } else {
+      ag.stuckT = Math.max(0, ag.stuckT - dt * 2);
+    }
     while (ag.t >= ag.len) {
-      ag.t -= ag.len; const from = ag.a, at = ag.b; let best = -1, bw = 0, bs = -1e9, cnt = 0;
+      ag.t -= ag.len; const from = ag.a, at = ag.b, prevDx = ag.dx, prevDz = ag.dz; let best = -1, bw = 0, bs = -1e9;
       const nb = w.neighbors(at);
-      for (const e of nb) { if (e.to === from || !this.usable(e.way, e.rev, mode)) continue; const ex = n[e.to * 3] - n[at * 3], ez = n[e.to * 3 + 1] - n[at * 3 + 1], l = Math.hypot(ex, ez) || 1, sc = (ex * ag.dx + ez * ag.dz) / l + (e.way === ag.way ? 0.6 : 0) + Math.random() * 0.9 - (w.wayClass[e.way] >= 6 ? 0.8 : 0); cnt++; if (sc > bs) { bs = sc; best = e.to; bw = e.way; } }
+      for (const e of nb) { if (e.to === from || !this.usable(e.way, e.rev, mode)) continue; const ex = n[e.to * 3] - n[at * 3], ez = n[e.to * 3 + 1] - n[at * 3 + 1], l = Math.hypot(ex, ez) || 1, sc = (ex * ag.dx + ez * ag.dz) / l + (e.way === ag.way ? 0.6 : 0) + Math.random() * 0.9 - (w.wayClass[e.way] >= 6 ? 0.8 : 0); if (sc > bs) { bs = sc; best = e.to; bw = e.way; } }
       if (best < 0) { ag.alive = false; return; } this.setEdge(ag, at, best, bw);
       if (mode === "car") ag.vmax = [22, 19, 14, 12, 10, 7, 5][w.wayClass[bw]] ?? 6;
+      const turnDot = prevDx * ag.dx + prevDz * ag.dz;
+      if (turnDot < 0.78) ag.v = Math.min(ag.v, Math.max(3.5, ag.vmax * (0.45 + 0.55 * Math.max(0, turnDot))));
     }
     const a3 = ag.a * 3, b3 = ag.b * 3, k = ag.t / ag.len;
     const targetLaneOff = multi ? ag.lane * 3.1 : 0;
@@ -126,13 +185,18 @@ export class Traffic {
     const baseOff = mode === "car" ? Math.min(3.2, w.wayWidth[ag.way] / 32 + 0.4) * (w.wayFlags[ag.way] & F.oneway ? 0 : 1) : Math.max(1.2, w.wayWidth[ag.way] / 16 - 1.1);
     const off = baseOff + (mode === "car" ? ag.laneOff : 0);
     ag.x = n[a3] + (n[b3] - n[a3]) * k - ag.dz * off; ag.z = n[a3 + 1] + (n[b3 + 1] - n[a3 + 1]) * k + ag.dx * off; ag.y = n[a3 + 2] + (n[b3 + 2] - n[a3 + 2]) * k;
+    const wantYaw = Math.atan2(ag.dx, ag.dz);
+    const dyaw = Math.atan2(Math.sin(wantYaw - ag.yaw), Math.cos(wantYaw - ag.yaw));
+    ag.yaw += dyaw * Math.min(1, dt * 8.0);
+    const wantPitch = Math.max(-0.22, Math.min(0.22, -Math.atan2(n[b3 + 2] - n[a3 + 2], ag.len)));
+    ag.pitch += (wantPitch - ag.pitch) * Math.min(1, dt * 6.0);
     if (Math.hypot(ag.x - pp.x, ag.z - pp.z) > 760) ag.alive = false;
   }
   private draw(mesh: THREE.InstancedMesh, list: Agent[], lamps?: THREE.InstancedMesh) {
     let i = 0, si = 0;
     const flash = Math.floor(performance.now() / 160) % 2 === 0;
     for (const ag of list) {
-      this.e.set(0, Math.atan2(ag.dx, ag.dz), 0); this.q.setFromEuler(this.e); this.p.set(ag.x, ag.y + 0.04, ag.z); this.m4.compose(this.p, this.q, this.s1);
+      this.e.set(ag.pitch, ag.yaw, 0, "YXZ"); this.q.setFromEuler(this.e); this.p.set(ag.x, ag.y + 0.04, ag.z); this.m4.compose(this.p, this.q, this.s1);
       mesh.setMatrixAt(i, this.m4); mesh.setColorAt(i, this.c.setHex(ag.col)); lamps?.setMatrixAt(i, this.m4);
       if (lamps && ag.kind > 0 && si < 16) {
         this.sirenMesh.setMatrixAt(si, this.m4);

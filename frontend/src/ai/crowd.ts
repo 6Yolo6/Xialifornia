@@ -3,6 +3,7 @@
 import * as THREE from "three";
 import type { Game } from "../game/Game";
 import type { QualityPreset } from "../game/config";
+import { env } from "../game/env";
 import { F } from "../world/WorldData";
 import { personInstancedGeometry } from "../characters/models";
 import { upgradeInstanced } from "../city/assets";
@@ -31,7 +32,7 @@ const KIND_ARCHETYPE: Record<NpcKind, NpcArchetype> = {
 // 柔和肤色友好型实例色调微调（保留 Blender 烘焙的多部位材质色）
 const TINTS = [0xffffff, 0xfff6ed, 0xf2f7ff, 0xfaf2e8, 0xedf6f4, 0xf7eff2];
 export const KIND_NAME: Record<NpcKind, string> = { commuter: "上班族", tourist: "游客", student: "学生", jogger: "晨跑者", beach: "海边休闲人群", local: "市民", staff: "工作人员", traveller: "旅客", rider: "外卖骑手", courier: "快递员" };
-interface Walker { a: number; b: number; way: number; t: number; len: number; v: number; baseV: number; x: number; y: number; z: number; dx: number; dz: number; side: number; col: number; kind: NpcKind; ph: number; alive: boolean; fleeT: number }
+interface Walker { a: number; b: number; way: number; t: number; len: number; v: number; baseV: number; x: number; y: number; z: number; dx: number; dz: number; yaw: number; side: number; avoidOff: number; col: number; kind: NpcKind; ph: number; alive: boolean; fleeT: number }
 export interface Zone { x: number; z: number; r: number; n: number; kind: NpcKind; y?: number; hours?: [number, number]; when?: () => boolean; pts?: number[][] }
 const UMBRELLA_COLS = [0x2a6fb8, 0xd84339, 0xf2b724, 0x268e6c, 0x404854, 0xe87ea1];
 
@@ -54,7 +55,11 @@ export class Crowd {
     this.umbrellaMesh.frustumCulled = false; this.umbrellaMesh.count = 0; this.umbrellaMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     g.scene.add(this.umbrellaMesh);
     const lm = (k: string) => g.world.city.landmarks.find((l: any) => l.key === k);
-    for (const k of ["zhongshan_road", "shapowei", "zengcuoan", "longtou_road"]) { const l = lm(k); if (l) this.hot.push({ x: l.x, z: l.z, night: true }); }
+    for (const k of ["zhongshan_road", "shapowei", "zengcuoan", "longtou_road", "baicheng", "twin_towers"]) { const l = lm(k); if (l) this.hot.push({ x: l.x, z: l.z, night: true }); }
+  }
+  private isWater(x: number, z: number): boolean {
+    const w = this.g.world;
+    return w.heightAt(x, z) < env.uSea.value + 0.18 || w.landcoverAt(x, z) === 20;
   }
   setQuality(Q: QualityPreset) { this.target = Q.npcCount; }
   panicAt(pos: THREE.Vector3, r = 20) {
@@ -92,18 +97,30 @@ export class Crowd {
   }
   private spawn(): Walker | null {
     const g = this.g, w = g.world, pp = g.player.pos, ang = Math.random() * 6.283, r = 35 + Math.random() * 190, x = pp.x + Math.cos(ang) * r, z = pp.z + Math.sin(ang) * r;
-    const hit = w.nearestRoad(x, z, "foot", 70, (wy) => { const c = w.wayClass[wy], f = w.wayFlags[wy]; return c >= 2 && c <= 9 && !(f & (F.tunnel | F.bridge)); }); if (!hit) return null;
+    const hit = w.nearestRoad(x, z, "foot", 70, (wy) => { const c = w.wayClass[wy], f = w.wayFlags[wy]; return c >= 2 && c <= 9 && !(f & (F.tunnel | F.bridge)); }); if (!hit || hit.y < env.uSea.value + 0.15) return null;
     const rev = Math.random() < 0.5, kind = this.kindAt(hit.x, hit.z, hit.way), n = w.nodes;
     const a = rev ? hit.b : hit.a, b = rev ? hit.a : hit.b, dx = n[b * 3] - n[a * 3], dz = n[b * 3 + 1] - n[a * 3 + 1], len = Math.hypot(dx, dz) || 1, cls = w.wayClass[hit.way];
+    const ux = dx / len, uz = dz / len;
+    let side = cls >= 7 ? (Math.random() - 0.5) * Math.max(1, w.wayWidth[hit.way] / 8 - 1) : (w.wayWidth[hit.way] / 16 + 1.3) * (Math.random() < 0.5 ? 1 : -1);
+    let sx = hit.x - uz * side, sz = hit.z + ux * side;
+    if (this.isWater(sx, sz)) {
+      side = -side; sx = hit.x - uz * side; sz = hit.z + ux * side;
+      if (this.isWater(sx, sz)) {
+        side = 0; sx = hit.x; sz = hit.z;
+        if (this.isWater(sx, sz)) return null;
+      }
+    }
     const baseV = kind === "jogger" ? 2.9 + Math.random() : kind === "commuter" ? 1.55 + Math.random() * 0.3 : 0.85 + Math.random() * 0.5;
-    return { a, b, way: hit.way, t: (rev ? 1 - hit.t : hit.t) * len, len, v: baseV, baseV, x: hit.x, y: hit.y, z: hit.z, dx: dx / len, dz: dz / len, side: cls >= 7 ? (Math.random() - 0.5) * Math.max(1, w.wayWidth[hit.way] / 8 - 1) : (w.wayWidth[hit.way] / 16 + 1.3) * (Math.random() < 0.5 ? 1 : -1), col: TINTS[(Math.random() * TINTS.length) | 0], kind, ph: Math.random() * 6, alive: true, fleeT: 0 };
+    return { a, b, way: hit.way, t: (rev ? 1 - hit.t : hit.t) * len, len, v: baseV, baseV, x: sx, y: hit.y, z: sz, dx: ux, dz: uz, yaw: Math.atan2(ux, uz), side, avoidOff: 0, col: TINTS[(Math.random() * TINTS.length) | 0], kind, ph: Math.random() * 6, alive: true, fleeT: 0 };
   }
   update(dt: number) {
     const g = this.g, w = g.world, n = w.nodes, pp = g.player.pos, want = g.started ? Math.min(this.max - 120, Math.round(this.target * this.density())) : 0;
     this.spawnT -= dt; if (this.spawnT <= 0) { this.spawnT = 0.05; if (this.walkers.length < want) { const a = this.spawn(); if (a) this.walkers.push(a); } else if (this.walkers.length > want + 3) this.walkers.pop(); }
     let total = 0, umbIdx = 0; const mix: Record<string, number> = {};
     const raining = g.weather.cur.rain > 0.15;
-    const fastPlayer = !!g.vehicles.current && Math.abs(g.vehicles.current.speed) > 18;
+    const curVeh = g.vehicles.current;
+    const vehSpd = curVeh ? Math.abs(curVeh.speed) : 0;
+    const fastPlayer = !!curVeh && vehSpd > 7.5;
     const idx: Record<NpcArchetype, number> = { casual: 0, commuter: 0, rider: 0, staff: 0 };
     const put = (kind: NpcKind, x: number, y: number, z: number, yaw: number, roll: number, pitch: number, col: number, umbSeed: number) => {
       const arch = KIND_ARCHETYPE[kind];
@@ -120,31 +137,69 @@ export class Crowd {
       idx[arch] = k + 1; total++; mix[kind] = (mix[kind] ?? 0) + 1;
     };
     for (const a of this.walkers) {
+      const pdx = pp.x - a.x, pdz = pp.z - a.z, pd = Math.hypot(pdx, pdz);
       if (a.fleeT > 0) { a.fleeT -= dt; a.v = 4.4; }
       else {
         a.v = a.baseV;
-        if (fastPlayer && Math.hypot(a.x - pp.x, a.z - pp.z) < 12) a.fleeT = 3.2;
+        if (fastPlayer && pd < (vehSpd > 16 ? 13 : 8.5) && Math.abs(pp.y - a.y) < 3.5) {
+          a.fleeT = 3.2;
+          if (pdx * a.dx + pdz * a.dz > 0) {
+            const tmp = a.a; a.a = a.b; a.b = tmp; a.t = a.len - a.t; a.dx = -a.dx; a.dz = -a.dz; a.side = -a.side;
+          }
+        }
       }
+      // 避让玩家与缓慢载具（轻柔侧移，避免穿模）
+      let wantAvoid = 0;
+      const avoidR = curVeh ? 4.8 : 2.5;
+      if (pd < avoidR && Math.abs(pp.y - a.y) < 2.8) {
+        const fwd = pdx * a.dx + pdz * a.dz;
+        if (fwd > -0.6 && fwd < avoidR) {
+          const rightLat = -pdx * a.dz + pdz * a.dx;
+          wantAvoid = (rightLat >= 0 ? -1 : 1) * (curVeh ? 1.35 : 0.9);
+        }
+      }
+      a.avoidOff += (wantAvoid - a.avoidOff) * Math.min(1, dt * 5.5);
       a.t += a.v * dt; a.ph += dt * a.v * 4.2;
       while (a.t >= a.len) {
         a.t -= a.len; const from = a.a, at = a.b; let best = -1, bw = 0, bs = -1e9;
-        for (const e of w.neighbors(at)) { const c = w.wayClass[e.way]; if (e.to === from || !w.allows(e.way, "foot") || c < 2 || c > 9) continue; const ex = n[e.to * 3] - n[at * 3], ez = n[e.to * 3 + 1] - n[at * 3 + 1], l = Math.hypot(ex, ez) || 1, sc = (ex * a.dx + ez * a.dz) / l * 0.6 + Math.random() + (e.way === a.way ? 0.3 : 0); if (sc > bs) { bs = sc; best = e.to; bw = e.way; } }
+        for (const e of w.neighbors(at)) { const c = w.wayClass[e.way], f = w.wayFlags[e.way]; if (e.to === from || !w.allows(e.way, "foot") || c < 2 || c > 9 || (f & (F.tunnel | F.bridge))) continue; const ex = n[e.to * 3] - n[at * 3], ez = n[e.to * 3 + 1] - n[at * 3 + 1], l = Math.hypot(ex, ez) || 1, sc = (ex * a.dx + ez * a.dz) / l * 0.6 + Math.random() + (e.way === a.way ? 0.3 : 0); if (sc > bs) { bs = sc; best = e.to; bw = e.way; } }
         if (best < 0) { const t = a.a; a.a = a.b; a.b = t; a.dx = -a.dx; a.dz = -a.dz; a.side = -a.side; break; }
         const dx = n[best * 3] - n[at * 3], dz = n[best * 3 + 1] - n[at * 3 + 1]; a.len = Math.hypot(dx, dz) || 1; a.dx = dx / a.len; a.dz = dz / a.len; a.a = at; a.b = best; a.way = bw;
       }
-      const a3 = a.a * 3, b3 = a.b * 3, k = a.t / a.len; a.x = n[a3] + (n[b3] - n[a3]) * k - a.dz * a.side; a.z = n[a3 + 1] + (n[b3 + 1] - n[a3 + 1]) * k + a.dx * a.side; a.y = n[a3 + 2] + (n[b3 + 2] - n[a3 + 2]) * k;
-      if (Math.hypot(a.x - pp.x, a.z - pp.z) > 300) { a.alive = false; continue; }
+      const a3 = a.a * 3, b3 = a.b * 3, k = a.t / a.len;
+      const cx = n[a3] + (n[b3] - n[a3]) * k, cz = n[a3 + 1] + (n[b3 + 1] - n[a3 + 1]) * k;
+      const latOff = a.side + a.avoidOff;
+      a.x = cx - a.dz * latOff; a.z = cz + a.dx * latOff; a.y = n[a3 + 2] + (n[b3 + 2] - n[a3 + 2]) * k;
+      if (this.isWater(a.x, a.z)) {
+        a.avoidOff = 0;
+        const fx = cx + a.dz * a.side, fz = cz - a.dx * a.side;
+        if (!this.isWater(fx, fz)) { a.side = -a.side; a.x = fx; a.z = fz; }
+        else if (!this.isWater(cx, cz)) { a.side = 0; a.x = cx; a.z = cz; }
+        else { a.alive = false; continue; }
+      }
+      if (a.y < env.uSea.value + 0.1 || Math.hypot(a.x - pp.x, a.z - pp.z) > 300) { a.alive = false; continue; }
+      const wantYaw = Math.atan2(a.dx, a.dz);
+      const dyaw = Math.atan2(Math.sin(wantYaw - a.yaw), Math.cos(wantYaw - a.yaw));
+      a.yaw += dyaw * Math.min(1, dt * 8.5);
       const fleeing = a.fleeT > 0;
-      put(a.kind, a.x, a.y + Math.abs(Math.sin(a.ph)) * (fleeing ? 0.11 : 0.05), a.z, Math.atan2(a.dx, a.dz), Math.sin(a.ph) * (fleeing ? 0.11 : 0.05), fleeing ? 0.16 : 0, a.col, (a.a + a.b) & 31);
+      put(a.kind, a.x, a.y + Math.abs(Math.sin(a.ph)) * (fleeing ? 0.11 : 0.05), a.z, a.yaw, Math.sin(a.ph) * (fleeing ? 0.11 : 0.05), fleeing ? 0.16 : 0, a.col, (a.a + a.b) & 31);
     }
     let ww = 0; for (let i = 0; i < this.walkers.length; i++) if (this.walkers[i].alive) this.walkers[ww++] = this.walkers[i]; this.walkers.length = ww;
-    // 定点人群区
+    // 定点人群区（滨海区域过滤水体，杜绝浮在海面上）
     const h = g.weather.hour, tm = performance.now() / 1000;
     for (const z of this.zones) {
       if (Math.hypot(z.x - pp.x, z.z - pp.z) > 260 || (z.hours && (h < z.hours[0] || h > z.hours[1])) || (z.when && !z.when())) continue;
       if (z.y !== undefined && Math.abs(z.y - pp.y) > 12) continue;
-      for (let k = 0; k < z.pts!.length && total < this.max; k++) { const q = z.pts![k], wob = Math.sin(tm * 0.25 + q[2] * 3) * 1.2 * q[3], x = z.x + q[0] + Math.cos(q[2]) * wob, zz = z.z + q[1] + Math.sin(q[2]) * wob, y = z.y ?? Math.max(w.heightAt(x, zz), 1);
-        put(z.kind, x, y, zz, q[2] + Math.sin(tm * 0.2 + k) * 0.6, 0, 0, TINTS[k % TINTS.length], k); }
+      for (let k = 0; k < z.pts!.length && total < this.max; k++) {
+        const q = z.pts![k], wob = Math.sin(tm * 0.25 + q[2] * 3) * 1.2 * q[3], x = z.x + q[0] + Math.cos(q[2]) * wob, zz = z.z + q[1] + Math.sin(q[2]) * wob;
+        let y: number;
+        if (z.y !== undefined) y = z.y;
+        else {
+          if (this.isWater(x, zz)) continue;
+          y = w.heightAt(x, zz);
+        }
+        put(z.kind, x, y, zz, q[2] + Math.sin(tm * 0.2 + k) * 0.6, 0, 0, TINTS[k % TINTS.length], k);
+      }
     }
     for (const arch of ARCHETYPES) {
       const m = this.meshes[arch];

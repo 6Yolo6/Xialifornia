@@ -44,6 +44,11 @@ export class DynLabel {
       if (opts.cols && t.includes("\t")) { c.font = `700 ${fs}px "Microsoft YaHei","PingFang SC",sans-serif`; c.textAlign = "left"; c.fillStyle = col ?? this.fg; t.split("\t").forEach((cell, j) => c.fillText(cell, W * (opts.cols![j] ?? 0), lh * (i + 0.7), W * ((opts.cols![j + 1] ?? 1) - (opts.cols![j] ?? 0)) - 6)); c.textAlign = opts.align ?? "center"; return; } c.font = `700 ${fs}px "Microsoft YaHei","PingFang SC",sans-serif`; const tw = c.measureText(t).width; if (tw > W * 0.96) { fs *= (W * 0.96) / tw; c.font = `700 ${fs}px "Microsoft YaHei","PingFang SC",sans-serif`; } c.fillStyle = col ?? this.fg; c.fillText(t, c.textAlign === "left" ? W * 0.03 : W / 2, lh * (i + 0.7)); });
     this.tex.needsUpdate = true;
   }
+  dispose() {
+    this.mesh.geometry.dispose();
+    this.tex.dispose();
+    (this.mesh.material as THREE.Material).dispose();
+  }
 }
 
 let fadeSeq = 0;
