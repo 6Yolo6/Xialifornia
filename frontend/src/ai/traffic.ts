@@ -11,6 +11,19 @@ export interface Agent {
   kind: number; col: number; alive: boolean; hold: number; lane: number; laneOff: number;
   yieldT: number; stop: boolean; stuckT: number;
 }
+export interface TrafficHitResult {
+  hit: boolean;
+  pushX: number;
+  pushZ: number;
+  nx: number;
+  nz: number;
+  relImpact: number;
+  otherVx: number;
+  otherVz: number;
+  isHeavy: boolean;
+}
+const CAR_HALF_LEN = 2.18, CAR_HALF_WID = 0.92;
+const RIDER_HALF_LEN = 0.85, RIDER_HALF_WID = 0.42;
 const CAR_COLS = [0xf2f2f2, 0x1d1f23, 0x8d949c, 0xb3261e, 0x1f4e9c, 0xe8c31a, 0x2e7d5b, 0xffffff, 0x565b63];
 const RIDER_COLS = [0xf6c21c, 0x1f7ae0, 0xf6c21c, 0x2fb37a, 0xe8541d]; // 黄/蓝骑手箱为主
 
@@ -28,6 +41,8 @@ export class Traffic {
   private maxCars = 60; private maxRiders = 30; private m4 = new THREE.Matrix4(); private q = new THREE.Quaternion(); private e = new THREE.Euler(); private s1 = new THREE.Vector3(1, 1, 1); private p = new THREE.Vector3(); private c = new THREE.Color();
   private sigCell = new Map<number, number[]>(); private sig: number[][]; private spawnT = 0; private sigT = 0; private target = 30;
   private bumpCd = 0;
+  private _obbOut = { nx: 0, nz: 0, pen: 0 };
+  private _hitRes: TrafficHitResult = { hit: false, pushX: 0, pushZ: 0, nx: 0, nz: 0, relImpact: 0, otherVx: 0, otherVz: 0, isHeavy: true };
 
   constructor(private g: Game) {
     const W: number[] = [1, 1, 1], K = [0.07, 0.08, 0.1], G = [0.12, 0.17, 0.22];
@@ -152,11 +167,17 @@ export class Traffic {
     {
       const fx = pp.x - ag.x, fz = pp.z - ag.z, f = fx * ag.dx + fz * ag.dz, lat = Math.abs(fx * ag.dz - fz * ag.dx);
       if (f > 0 && f < gap + 3 + ag.v && lat < 2.3 && Math.abs(pp.y - ag.y) < 3) lim = 0;
-      if (mode === "car" && this.bumpCd <= 0 && Math.hypot(fx, fz) < 2.7 && Math.abs(pp.y - ag.y) < 2.4 && g.vehicles.current && Math.abs(g.vehicles.current.speed) > 12) {
-        this.bumpCd = 2.2;
-        g.vehicles.current.speed *= 0.45;
-        ag.v = 0; ag.yieldT = 2.5;
-        g.sys.gta?.onTrafficCrash?.();
+      // 避让路边停放的玩家载具，防止 AI 车直接撞穿停放车辆
+      const vlist = g.vehicles.list;
+      for (let vi = 0; vi < vlist.length; vi++) {
+        const pv = vlist[vi];
+        if (pv === g.vehicles.current || pv.isAir || pv.isSea || Math.abs(pv.pos.y - ag.y) > 2.8) continue;
+        const vfx = pv.pos.x - ag.x, vfz = pv.pos.z - ag.z;
+        const vf = vfx * ag.dx + vfz * ag.dz;
+        if (vf > 0.5 && vf < gap + 2 + ag.v * 0.9 && Math.abs(vfx * ag.dz - vfz * ag.dx) < 2.2) {
+          lim = 0;
+          break;
+        }
       }
     }
     ag.v += Math.max(-9.5 * dt, Math.min(2.8 * dt, lim - ag.v)); if (ag.v < 0) ag.v = 0; ag.t += ag.v * dt;
@@ -212,6 +233,137 @@ export class Traffic {
       if (this.sirenMesh.instanceColor) this.sirenMesh.instanceColor.needsUpdate = true;
     }
   }
+  // 2D OBB vs OBB 分离轴检测（零分配）
+  private satObb(
+    ax: number, az: number, afx: number, afz: number, aHL: number, aHW: number,
+    bx: number, bz: number, bfx: number, bfz: number, bHL: number, bHW: number
+  ): boolean {
+    const arx = afz, arz = -afx;
+    const brx = bfz, brz = -bfx;
+    const dx = ax - bx, dz = az - bz;
+    let minPen = 1e9, bestNx = 0, bestNz = 0;
+    for (let k = 0; k < 4; k++) {
+      let ux: number, uz: number;
+      if (k === 0) { ux = afx; uz = afz; }
+      else if (k === 1) { ux = arx; uz = arz; }
+      else if (k === 2) { ux = bfx; uz = bfz; }
+      else { ux = brx; uz = brz; }
+      const dist = dx * ux + dz * uz;
+      const ra = Math.abs(afx * ux + afz * uz) * aHL + Math.abs(arx * ux + arz * uz) * aHW;
+      const rb = Math.abs(bfx * ux + bfz * uz) * bHL + Math.abs(brx * ux + brz * uz) * bHW;
+      const pen = ra + rb - Math.abs(dist);
+      if (pen <= 0) return false;
+      if (pen < minPen) {
+        minPen = pen;
+        const s = dist < 0 ? -1 : 1;
+        bestNx = ux * s; bestNz = uz * s;
+      }
+    }
+    this._obbOut.nx = bestNx; this._obbOut.nz = bestNz; this._obbOut.pen = minPen;
+    return true;
+  }
+
+  // 玩家载具 OBB 与所有社会车辆/骑手 OBB 碰撞解算（零分配，带分离、相对速度冲击与 AI 急刹反应）
+  resolveVehicleCollision(
+    pos: { x: number; z: number }, yaw: number, halfLen: number, halfWid: number, curY: number, vx: number, vz: number
+  ): TrafficHitResult {
+    const res = this._hitRes;
+    res.hit = false; res.pushX = 0; res.pushZ = 0; res.nx = 0; res.nz = 0;
+    res.relImpact = 0; res.otherVx = 0; res.otherVz = 0; res.isHeavy = false;
+    const afx = Math.sin(yaw), afz = Math.cos(yaw);
+    const selfBroad = Math.hypot(halfLen, halfWid);
+    let curX = pos.x, curZ = pos.z;
+    let bestImpact = -1;
+
+    const testList = (list: Agent[], bHL: number, bHW: number, heavy: boolean) => {
+      const broadLim = selfBroad + Math.hypot(bHL, bHW) + 0.4;
+      const broadLim2 = broadLim * broadLim;
+      for (let i = 0; i < list.length; i++) {
+        const ag = list[i];
+        if (!ag.alive || Math.abs(ag.y - curY) > 2.6) continue;
+        const dx = curX - ag.x, dz = curZ - ag.z;
+        if (dx * dx + dz * dz > broadLim2) continue;
+        const bfx = Math.sin(ag.yaw), bfz = Math.cos(ag.yaw);
+        if (!this.satObb(curX, curZ, afx, afz, halfLen, halfWid, ag.x, ag.z, bfx, bfz, bHL, bHW)) continue;
+        const nx = this._obbOut.nx, nz = this._obbOut.nz, pen = this._obbOut.pen + 0.025;
+        const agVx = ag.dx * ag.v, agVz = ag.dz * ag.v;
+        const relVn = (vx - agVx) * nx + (vz - agVz) * nz;
+        const impact = relVn < 0 ? -relVn : Math.hypot(vx - agVx, vz - agVz) * 0.25;
+        curX += nx * pen;
+        curZ += nz * pen;
+        res.hit = true;
+        // AI 车辆受撞击后立即急刹停稳并短暂让行
+        ag.v = 0;
+        ag.yieldT = Math.max(ag.yieldT, heavy ? 2.4 : 1.8);
+        if (impact > bestImpact) {
+          bestImpact = impact;
+          res.nx = nx; res.nz = nz;
+          res.relImpact = impact;
+          res.otherVx = agVx; res.otherVz = agVz;
+          res.isHeavy = heavy;
+        }
+        if (heavy && this.bumpCd <= 0 && (impact > 6.5 || Math.hypot(vx, vz) > 11)) {
+          this.bumpCd = 1.8;
+          this.g.sys.gta?.onTrafficCrash?.();
+        }
+      }
+    };
+
+    testList(this.cars, CAR_HALF_LEN, CAR_HALF_WID, true);
+    testList(this.riders, RIDER_HALF_LEN, RIDER_HALF_WID, false);
+    if (res.hit) {
+      res.pushX = curX - pos.x;
+      res.pushZ = curZ - pos.z;
+    }
+    return res;
+  }
+
+  // 步行玩家圆与社会车辆/骑手 OBB 碰撞解算，防止徒步穿车
+  resolveFootCollision(pos: { x: number; z: number }, curY: number, radius: number): boolean {
+    let hit = false;
+    const testList = (list: Agent[], bHL: number, bHW: number) => {
+      const lim = Math.hypot(bHL, bHW) + radius + 0.3;
+      const lim2 = lim * lim;
+      for (let i = 0; i < list.length; i++) {
+        const ag = list[i];
+        if (!ag.alive || Math.abs(ag.y - curY) > 2.4) continue;
+        const dx = pos.x - ag.x, dz = pos.z - ag.z;
+        if (dx * dx + dz * dz > lim2) continue;
+        const bfx = Math.sin(ag.yaw), bfz = Math.cos(ag.yaw);
+        const brx = bfz, brz = -bfx;
+        const lf = dx * bfx + dz * bfz;
+        const lr = dx * brx + dz * brz;
+        const cf = Math.max(-bHL, Math.min(bHL, lf));
+        const cr = Math.max(-bHW, Math.min(bHW, lr));
+        const df = lf - cf, dr = lr - cr;
+        const d2 = df * df + dr * dr;
+        if (d2 >= radius * radius) continue;
+        if (d2 > 1e-6) {
+          const d = Math.sqrt(d2), push = radius - d + 0.015;
+          const pf = (df / d) * push, pr = (dr / d) * push;
+          pos.x += bfx * pf + brx * pr;
+          pos.z += bfz * pf + brz * pr;
+        } else {
+          // 中心落在车体内部时沿最近边推出
+          const pf = bHL + radius - Math.abs(lf), pr = bHW + radius - Math.abs(lr);
+          if (pr <= pf) {
+            const s = lr >= 0 ? 1 : -1;
+            pos.x += brx * pr * s; pos.z += brz * pr * s;
+          } else {
+            const s = lf >= 0 ? 1 : -1;
+            pos.x += bfx * pf * s; pos.z += bfz * pf * s;
+          }
+        }
+        ag.v = 0;
+        ag.yieldT = Math.max(ag.yieldT, 1.5);
+        hit = true;
+      }
+    };
+    testList(this.cars, CAR_HALF_LEN, CAR_HALF_WID);
+    testList(this.riders, RIDER_HALF_LEN, RIDER_HALF_WID);
+    return hit;
+  }
+
   // 玩家载具正前方是否有社会车辆（辅助驾驶减速用）
   blockedAhead(v: { pos: THREE.Vector3; yaw: number; speed: number }): boolean {
     const dx = Math.sin(v.yaw), dz = Math.cos(v.yaw); for (const l of [this.cars, this.riders]) for (const o of l) { const fx = o.x - v.pos.x, fz = o.z - v.pos.z, f = fx * dx + fz * dz; if (f > 1 && f < 7 + v.speed * 0.9 && Math.abs(fx * dz - fz * dx) < 1.7 && Math.abs(o.y - v.pos.y) < 3) return true; } return false;

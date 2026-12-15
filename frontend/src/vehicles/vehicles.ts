@@ -7,7 +7,7 @@ import { store } from "../game/store";
 import type { Game } from "../game/Game";
 import { makeVehicle, VehicleKind } from "../characters/models";
 import { upgradeGroup } from "../city/assets";
-import { F } from "../world/WorldData";
+import { CollisionResult, DeckConstrainResult, F } from "../world/WorldData";
 import { VehicleVFX } from "./vfx";
 
 const GLB_VEHICLES = new Set<VehicleKind>(["bicycle", "ebike", "van", "car"]);
@@ -104,6 +104,12 @@ export class Vehicles {
   private skidTimer = 0;
   private nearMissCd = 0;
   private settlingHelis = new Set<Vehicle>();
+  private _bldRes: CollisionResult = { hit: false, pushX: 0, pushZ: 0, nx: 0, nz: 0 };
+  private _railRes: DeckConstrainResult = { hit: false, tx: 0, tz: 0, nx: 0, nz: 0 };
+  private _obbOut = { nx: 0, nz: 0, pen: 0 };
+  private _tmpP = { x: 0, z: 0 };
+  private _tmpQ = { x: 0, z: 0 };
+  private _impactVfxCd = 0;
   boostFactor = 0;
   constructor(private g: Game) {
     this.vfx = new VehicleVFX(g.scene);
@@ -237,7 +243,7 @@ export class Vehicles {
     ];
     for (const [cx, cz] of candidates) {
       const q = { x: cx, z: cz };
-      const hitWall = g.world.collide(q, CONFIG.player.radius + 0.06) && !g.world.inPassage(cx, cz);
+      const hitWall = g.world.collide(q, CONFIG.player.radius + 0.06, v.pos.y) && !g.world.inPassage(cx, cz);
       const deck = g.world.constrainDeck(v.pos.x, v.pos.z, q, v.pos.y, CONFIG.player.radius + 0.14, "foot");
       const ey = g.groundAt(q.x, q.z, v.pos.y + 0.65);
       if (ey >= sea - 0.15 && Math.abs(ey - v.pos.y) < 2.2 && (!hitWall || Math.hypot(q.x - v.pos.x, q.z - v.pos.z) > 0.7) && (!deck.hit || Math.hypot(q.x - v.pos.x, q.z - v.pos.z) > 0.6)) {
@@ -481,9 +487,183 @@ export class Vehicles {
     this.g.sys.audio?.playSfx?.("jump");
   }
 
+  // 2D OBB vs OBB 分离轴检测（零分配）
+  private satObb(
+    ax: number, az: number, afx: number, afz: number, aHL: number, aHW: number,
+    bx: number, bz: number, bfx: number, bfz: number, bHL: number, bHW: number
+  ): boolean {
+    const arx = afz, arz = -afx;
+    const brx = bfz, brz = -bfx;
+    const dx = ax - bx, dz = az - bz;
+    let minPen = 1e9, bestNx = 0, bestNz = 0;
+    for (let k = 0; k < 4; k++) {
+      let ux: number, uz: number;
+      if (k === 0) { ux = afx; uz = afz; }
+      else if (k === 1) { ux = arx; uz = arz; }
+      else if (k === 2) { ux = bfx; uz = bfz; }
+      else { ux = brx; uz = brz; }
+      const dist = dx * ux + dz * uz;
+      const ra = Math.abs(afx * ux + afz * uz) * aHL + Math.abs(arx * ux + arz * uz) * aHW;
+      const rb = Math.abs(bfx * ux + bfz * uz) * bHL + Math.abs(brx * ux + brz * uz) * bHW;
+      const pen = ra + rb - Math.abs(dist);
+      if (pen <= 0) return false;
+      if (pen < minPen) {
+        minPen = pen;
+        const s = dist < 0 ? -1 : 1;
+        bestNx = ux * s; bestNz = uz * s;
+      }
+    }
+    this._obbOut.nx = bestNx; this._obbOut.nz = bestNz; this._obbOut.pen = minPen;
+    return true;
+  }
+
+  // 碰撞速度冲量分解：消除法向穿入速度并保留切向滑行，按撞击力度激励悬架与粒子
+  private applyImpactImpulse(
+    v: Vehicle, nx: number, nz: number, otherVx: number, otherVz: number,
+    restitution: number, tangFriction: number
+  ) {
+    const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw);
+    const rx = fz, rz = -fx;
+    let vx = fx * v.speed + rx * v.latSpeed;
+    let vz = fz * v.speed + rz * v.latSpeed;
+    const relVn = (vx - otherVx) * nx + (vz - otherVz) * nz;
+    if (relVn >= 0) return;
+    const imp = -relVn;
+    const j = -(1 + restitution) * relVn;
+    vx += nx * j;
+    vz += nz * j;
+    // 切向摩擦阻尼（擦墙/擦车自然减速但不卡死）
+    const tx = -nz, tz = nx;
+    const rvx = vx - otherVx, rvz = vz - otherVz;
+    const vnAfter = rvx * nx + rvz * nz;
+    const vt = rvx * tx + rvz * tz;
+    const fric = Math.max(0.45, 1 - tangFriction * Math.min(1, imp / 14));
+    vx = otherVx + nx * vnAfter + tx * vt * fric;
+    vz = otherVz + nz * vnAfter + tz * vt * fric;
+    v.speed = vx * fx + vz * fz;
+    v.latSpeed = v.mode === "car" ? Math.max(-12, Math.min(12, vx * rx + vz * rz)) : 0;
+    if (v.mode === "car" && imp > 3.2) {
+      const fwdDot = -(fx * nx + fz * nz);
+      const sideDot = rx * nx + rz * nz;
+      v.suspPitchVel += Math.max(-2.0, Math.min(2.0, fwdDot * imp * 0.11));
+      v.suspRollVel += Math.max(-1.8, Math.min(1.8, sideDot * imp * 0.09));
+      if (imp > 7.5 && this._impactVfxCd <= 0) {
+        this._impactVfxCd = 0.25;
+        this.vfx.emitLandingBurst(v.pos.x, v.pos.y, v.pos.z, Math.min(14, imp * 0.75));
+      }
+    }
+  }
+
+  // 玩家载具与场景中其它停放/自有载具、已解锁共享车及路边共享停放架的 OBB 碰撞解算
+  private resolveOtherVehiclesAndDocks(v: Vehicle, p: { x: number; z: number }, curY: number, halfLen: number, halfWid: number) {
+    const afx = Math.sin(v.yaw), afz = Math.cos(v.yaw);
+    const selfBroad = Math.hypot(halfLen, halfWid);
+    const g = this.g;
+    for (let i = 0; i < this.list.length; i++) {
+      const o = this.list[i];
+      if (o === v || Math.abs(o.pos.y - curY) > 2.6) continue;
+      const oHL = o.spec.length * 0.5, oHW = o.spec.width * 0.5;
+      const lim = selfBroad + Math.hypot(oHL, oHW) + 0.3;
+      const dx = p.x - o.pos.x, dz = p.z - o.pos.z;
+      if (dx * dx + dz * dz > lim * lim) continue;
+      const ofx = Math.sin(o.yaw), ofz = Math.cos(o.yaw);
+      if (!this.satObb(p.x, p.z, afx, afz, halfLen, halfWid, o.pos.x, o.pos.z, ofx, ofz, oHL, oHW)) continue;
+      const nx = this._obbOut.nx, nz = this._obbOut.nz, pen = this._obbOut.pen + 0.02;
+      const vHeavy = v.mode === "car" && !v.isAir && !v.isSea;
+      const oLight = o.mode === "bike";
+      if (vHeavy && oLight) {
+        // 汽车碰轻型停放单车/电动车：大部分位移推开轻车（同时防止把轻车推进建筑），汽车受轻微阻力
+        p.x += nx * pen * 0.28;
+        p.z += nz * pen * 0.28;
+        const nq = this._tmpQ;
+        nq.x = o.pos.x - nx * pen * 0.78;
+        nq.z = o.pos.z - nz * pen * 0.78;
+        g.world.collide(nq, oHW + 0.1, o.pos.y);
+        o.pos.x = nq.x; o.pos.z = nq.z;
+        o.pos.y = g.groundAt(o.pos.x, o.pos.z, o.pos.y + 0.6);
+        this.sync(o);
+        this.applyImpactImpulse(v, nx, nz, 0, 0, 0.05, 0.12);
+      } else {
+        // 同级或重型静态载具：完全分离并施加物理弹开/擦碰冲量
+        p.x += nx * pen;
+        p.z += nz * pen;
+        this.applyImpactImpulse(v, nx, nz, 0, 0, 0.18, 0.22);
+      }
+    }
+    // 共享单车/电动车停放站（7.6 m × 2.3 m）实体碰撞，防止驾车直接穿棚
+    const docks = g.sys.sharing?.near as { x: number; y: number; z: number; yaw: number }[] | undefined;
+    if (docks) {
+      const dockHL = 3.8, dockHW = 1.15;
+      const dockLim = selfBroad + 4.2;
+      const dockLim2 = dockLim * dockLim;
+      for (let i = 0; i < docks.length; i++) {
+        const d = docks[i];
+        if (Math.abs(d.y - curY) > 2.4) continue;
+        const dx = p.x - d.x, dz = p.z - d.z;
+        if (dx * dx + dz * dz > dockLim2) continue;
+        const dfx = Math.sin(d.yaw), dfz = Math.cos(d.yaw);
+        if (!this.satObb(p.x, p.z, afx, afz, halfLen, halfWid, d.x, d.z, dfx, dfz, dockHL, dockHW)) continue;
+        const nx = this._obbOut.nx, nz = this._obbOut.nz, pen = this._obbOut.pen + 0.02;
+        p.x += nx * pen;
+        p.z += nz * pen;
+        this.applyImpactImpulse(v, nx, nz, 0, 0, 0.14, 0.25);
+      }
+    }
+  }
+
+  // 步行玩家圆与停放载具及共享车停放架的碰撞解算（零分配）
+  resolveFootCollision(pos: { x: number; z: number }, curY: number, radius: number): boolean {
+    let hit = false;
+    const pushCircleObb = (cx: number, cz: number, yaw: number, bHL: number, bHW: number) => {
+      const dx = pos.x - cx, dz = pos.z - cz;
+      const lim = Math.hypot(bHL, bHW) + radius + 0.2;
+      if (dx * dx + dz * dz > lim * lim) return;
+      const fx = Math.sin(yaw), fz = Math.cos(yaw);
+      const rx = fz, rz = -fx;
+      const lf = dx * fx + dz * fz;
+      const lr = dx * rx + dz * rz;
+      const cf = Math.max(-bHL, Math.min(bHL, lf));
+      const cr = Math.max(-bHW, Math.min(bHW, lr));
+      const df = lf - cf, dr = lr - cr;
+      const d2 = df * df + dr * dr;
+      if (d2 >= radius * radius) return;
+      if (d2 > 1e-6) {
+        const d = Math.sqrt(d2), push = radius - d + 0.015;
+        const pf = (df / d) * push, pr = (dr / d) * push;
+        pos.x += fx * pf + rx * pr;
+        pos.z += fz * pf + rz * pr;
+      } else {
+        const pf = bHL + radius - Math.abs(lf), pr = bHW + radius - Math.abs(lr);
+        if (pr <= pf) {
+          const s = lr >= 0 ? 1 : -1;
+          pos.x += rx * pr * s; pos.z += rz * pr * s;
+        } else {
+          const s = lf >= 0 ? 1 : -1;
+          pos.x += fx * pf * s; pos.z += fz * pf * s;
+        }
+      }
+      hit = true;
+    };
+    for (let i = 0; i < this.list.length; i++) {
+      const o = this.list[i];
+      if (o === this.current || Math.abs(o.pos.y - curY) > 2.4) continue;
+      pushCircleObb(o.pos.x, o.pos.z, o.yaw, o.spec.length * 0.5, o.spec.width * 0.5);
+    }
+    const docks = this.g.sys.sharing?.near as { x: number; y: number; z: number; yaw: number }[] | undefined;
+    if (docks) {
+      for (let i = 0; i < docks.length; i++) {
+        const d = docks[i];
+        if (Math.abs(d.y - curY) > 2.2) continue;
+        pushCircleObb(d.x, d.z, d.yaw, 3.8, 1.15);
+      }
+    }
+    return hit;
+  }
+
   drive(dt: number, auto?: { throttle: number; steer: number } | null) {
     const v = this.current!, g = this.g, i = g.input, S = v.spec;
     if (this.hornCd > 0) this.hornCd -= dt;
+    if (this._impactVfxCd > 0) this._impactVfxCd -= dt;
     if (v.rampCooldown > 0) v.rampCooldown -= dt;
     if (i.enabled && i.hit("KeyH") && v.mode === "car" && !v.isAir) this.playHorn();
     if (v.isAir) { this.driveHeli(dt, v); return; }
@@ -508,13 +688,15 @@ export class Vehicles {
       let landed = false;
       let landY = py;
       const sea = env.uSea.value;
+      const halfLen = S.length * 0.5, halfWid = S.width * 0.5;
       for (let s = 0; s < subN; s++) {
         const nx = px + dx / subN;
         const nz = pz + dz / subN;
         const ny = py + v.vy * subDt;
-        const q = { x: nx, z: nz };
-        if (g.world.collide(q, S.width * 0.62) && !g.world.inPassage(nx, nz)) {
-          px = q.x; pz = q.z; v.speed *= 0.72;
+        const q = this._tmpQ; q.x = nx; q.z = nz;
+        if (g.world.collideFootprint(q, v.yaw, halfLen, halfWid, ny, this._bldRes) && !g.world.inPassage(nx, nz)) {
+          px = nx + this._bldRes.pushX; pz = nz + this._bldRes.pushZ;
+          this.applyImpactImpulse(v, this._bldRes.nx, this._bldRes.nz, 0, 0, 0.14, 0.25);
         } else {
           px = nx; pz = nz;
         }
@@ -702,45 +884,54 @@ export class Vehicles {
     let launched = false;
     const sea = env.uSea.value;
 
+    const halfLen = S.length * 0.5, halfWid = S.width * 0.5;
     for (let stepIdx = 0; stepIdx < subSteps; stepIdx++) {
       const nx = curX + totalDx / subSteps;
       const nz = curZ + totalDz / subSteps;
-      const p = { x: nx, z: nz };
-      const q = { x: nx, z: nz };
-      if (g.world.collide(q, S.width * 0.62) && !g.world.inPassage(nx, nz)) {
-        // 建筑碰撞：按法线分解速度实现切向平滑擦墙，避免卡死或穿模
-        const pushX = q.x - nx, pushZ = q.z - nz;
-        const pushL = Math.hypot(pushX, pushZ);
-        p.x = q.x; p.z = q.z;
-        if (pushL > 1e-4) {
-          const nrmX = pushX / pushL, nrmZ = pushZ / pushL;
-          const vxW = fx * v.speed + rx * v.latSpeed;
-          const vzW = fz * v.speed + rz * v.latSpeed;
-          const vn = vxW * nrmX + vzW * nrmZ;
-          if (vn < 0) {
-            const impact = Math.abs(vn);
-            const damp = Math.max(0.25, 1 - impact * 0.045);
-            v.speed *= damp;
-            v.latSpeed *= 0.45;
-            if (v.mode === "car" && impact > 4) {
-              v.suspPitchVel += Math.min(1.6, impact * 0.08);
-            }
-          }
+      const p = this._tmpP;
+      p.x = nx; p.z = nz;
+      // 1) 完整朝向包络 vs 建筑/地标核心/高架桥墩碰撞（按高度过滤，不误碰高架桥下建筑）
+      if (g.world.collideFootprint(p, v.yaw, halfLen, halfWid, curY, this._bldRes) && !g.world.inPassage(p.x, p.z)) {
+        p.x += this._bldRes.pushX;
+        p.z += this._bldRes.pushZ;
+        if (this._bldRes.nx || this._bldRes.nz) {
+          this.applyImpactImpulse(v, this._bldRes.nx, this._bldRes.nz, 0, 0, 0.10, 0.26);
         } else {
           v.speed *= 1 - Math.min(0.6, dt * 5);
         }
       }
-      // 高架桥 / 空中自行车道 护栏防坠落碰撞：贴护栏平滑切向滑行并温和引导车头回正，杜绝冲出桥面或穿模
-      const rail = g.world.constrainDeck(curX, curZ, p, curY, S.width * 0.48, v.mode);
+      // 2) 玩家载具 OBB vs AI 社会车辆/骑手 OBB 碰撞（分离 + 相对速度冲量 + AI 急刹）
+      if (g.sys.traffic?.resolveVehicleCollision) {
+        const cfx = Math.sin(v.yaw), cfz = Math.cos(v.yaw);
+        const vxW = cfx * v.speed + cfz * v.latSpeed;
+        const vzW = cfz * v.speed - cfx * v.latSpeed;
+        const tHit = g.sys.traffic.resolveVehicleCollision(p, v.yaw, halfLen, halfWid, curY, vxW, vzW);
+        if (tHit.hit) {
+          p.x += tHit.pushX;
+          p.z += tHit.pushZ;
+          if (tHit.nx || tHit.nz) {
+            this.applyImpactImpulse(v, tHit.nx, tHit.nz, tHit.otherVx, tHit.otherVz, tHit.isHeavy ? 0.22 : 0.08, 0.18);
+          }
+        }
+      }
+      // 3) 玩家载具 OBB vs 其它停放/自有载具、已解锁共享车及路边停放架碰撞
+      this.resolveOtherVehiclesAndDocks(v, p, curY, halfLen, halfWid);
+
+      // 4) 高架桥 / 空中自行车道 / 隧道 两侧护栏与洞壁防穿出碰撞（含朝向投影防车头/车尾穿墙）
+      const rail = g.world.constrainDeck(curX, curZ, p, curY, halfWid * 0.96, v.mode, v.yaw, halfLen, halfWid, this._railRes);
       if (rail.hit) {
-        v.speed *= 1 - Math.min(0.35, (dt / subSteps) * 3.0);
-        v.latSpeed *= 0.6;
+        if (rail.nx || rail.nz) {
+          this.applyImpactImpulse(v, rail.nx, rail.nz, 0, 0, 0.08, 0.16);
+        } else {
+          v.speed *= 1 - Math.min(0.35, (dt / subSteps) * 3.0);
+          v.latSpeed *= 0.6;
+        }
         if (rail.tx || rail.tz) {
           const cfX = Math.sin(v.yaw), cfZ = Math.cos(v.yaw);
           const sign = cfX * rail.tx + cfZ * rail.tz >= 0 ? 1 : -1;
           const targetYaw = Math.atan2(rail.tx * sign, rail.tz * sign);
           let dy = targetYaw - v.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-          v.yaw += dy * Math.min(1, (dt / subSteps) * 5.0);
+          v.yaw += dy * Math.min(1, (dt / subSteps) * 5.2);
         }
       }
       const rampHit = canNitro && v.rampCooldown <= 0 ? g.sys.gta?.sampleStuntRamp?.(p.x, p.z, curY, v.yaw, v.speed) : null;
@@ -946,13 +1137,11 @@ export class Vehicles {
     const ny = Math.min(2600, v.pos.y + v.vy * dt);
     const floorY = Math.max(g.groundAt(nx, nz, ny), env.uSea.value + 0.5);
     const agl = ny - floorY;
-    // 低空防建筑穿模保护
-    if (agl < 32) {
-      const q = { x: nx, z: nz };
-      if (g.world.collide(q, S.width * 0.85)) {
-        nx = q.x; nz = q.z;
-        v.speed *= 0.6; v.latSpeed *= 0.6;
-      }
+    // 3D 高度感知建筑/超高层地标碰撞保护（按真实海拔过滤，避免撞入摩天楼）
+    const hq = this._tmpQ; hq.x = nx; hq.z = nz;
+    if (g.world.collideFootprint(hq, v.yaw, S.length * 0.42, S.width * 0.48, ny, this._bldRes)) {
+      nx += this._bldRes.pushX; nz += this._bldRes.pushZ;
+      v.speed *= 0.55; v.latSpeed *= 0.55;
     }
     v.pos.set(nx, ny, nz);
     this.vfxTimer -= dt;
