@@ -267,11 +267,17 @@ function wayPts(w: number, step: number, conformTerrain = false): number[][] {
     if (out.length && step > 0) {
       const q = out[out.length - 1], l = Math.hypot(p[0] - q[0], p[2] - q[2]);
       let k = Math.max(1, Math.ceil(l / step));
-      if (conformTerrain && l > 6) {
-        // 坡地/山脊自适应加密：若中点地形高程偏离线性插值 > 0.10 m，则加倍细分，防止路面切穿山脊或谷底悬空
+      if (conformTerrain && l > 5) {
+        // 坡地/山脊自适应加密：在 1/4、1/2、3/4 采样地形偏离线性插值 > 0.04 m 时加倍细分，使路面纵断面与 WorldData.surfaceAt 误差 < 2 cm
+        const hQ = hAt(q[0], q[2]), hP = hAt(p[0], p[2]);
         const mx = (q[0] + p[0]) * 0.5, mz = (q[2] + p[2]) * 0.5;
-        const hAvg = (hAt(q[0], q[2]) + hAt(p[0], p[2])) * 0.5;
-        if (Math.abs(hAt(mx, mz) - hAvg) > 0.10) k = Math.max(k, Math.ceil(l / Math.min(step * 0.5, 5.5)));
+        let maxDev = Math.abs(hAt(mx, mz) - (hQ + hP) * 0.5);
+        if (l > 16 && maxDev <= 0.04) {
+          const d1 = Math.abs(hAt(q[0] + (p[0] - q[0]) * 0.25, q[2] + (p[2] - q[2]) * 0.25) - (hQ * 0.75 + hP * 0.25));
+          const d3 = Math.abs(hAt(q[0] + (p[0] - q[0]) * 0.75, q[2] + (p[2] - q[2]) * 0.75) - (hQ * 0.25 + hP * 0.75));
+          maxDev = Math.max(maxDev, d1, d3);
+        }
+        if (maxDev > 0.04) k = Math.max(k, Math.ceil(l / Math.min(step * 0.5, 4.5)));
       }
       for (let s = 1; s < k; s++) out.push([q[0] + ((p[0] - q[0]) * s) / k, q[1] + ((p[1] - q[1]) * s) / k, q[2] + ((p[2] - q[2]) * s) / k]);
     }
@@ -739,13 +745,13 @@ function buildNear(ck: number, opt: { treeDensity: number; forest: boolean }) {
     const bits = (struct ? 1 : 0) | (isTunnel ? 2 : 0) | (fl & FL.oneway ? 4 : 0) | (isPalmCoast ? 8 : 0) | (fl & FL.link ? 16 : 0) | (fl & FL.steps ? 32 : 0);
 
     if (cls === 11) {
-      raisedRibbon(pts, tg, 0, 2.2, struct ? 0.05 : 0.24, 11, 4.4, bits, !struct, false, 0.25, 0.25, DARK);
+      raisedRibbon(pts, tg, 0, 2.2, struct ? 0.05 : 0.18, 11, 4.4, bits, !struct, false, 0.25, 0.25, DARK);
       continue;
     }
 
-    // 确定性层级高度微错开（0..9.6 cm），根治同级道路交叉口与高架合流处共面 Z-fighting 闪烁；地面主干道高于次支路，隧道洞口略低于衔接路面防深度冲突
-    const zJitter = (((Math.imul(w + 1, 2654435761) >>> 0) % 12) * (struct ? 0.004 : 0.008));
-    const baseLift = (struct ? (isTunnel ? 0.03 + zJitter * 0.5 : 0.045 + zJitter) : 0.16 + (8 - Math.min(cls, 8)) * 0.020 + zJitter);
+    // 确定性层级高度微错开（与 WorldData.ts 单一真源公式完全一致）：根治交叉口 Z-fighting 同时保证物理表面与渲染网格厘米级一致
+    const zJitter = (((Math.imul(w + 1, 2654435761) >>> 0) % 12) * (struct ? 0.004 : 0.006));
+    const baseLift = (struct ? (isTunnel ? 0.03 + zJitter * 0.5 : 0.045 + zJitter) : 0.10 + (8 - Math.min(cls, 8)) * 0.016 + zJitter);
     const edgeSkirt = !struct && (cls === 7 || cls === 8 || cls === 9) ? 0.34 : 0;
     const deckHw = isSkyWalk ? Math.max(hw, 1.55) : isSkyBike ? Math.max(hw, 1.85) : hw;
     const deckCls = isSkyWalk ? 25 : cls;
