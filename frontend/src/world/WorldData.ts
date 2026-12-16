@@ -661,7 +661,7 @@ export class WorldData {
       const ev = this.evalWaySurface(w, px, pz, rawY, nx, nz, lat);
       if (!ev.hit) continue;
       if (struct) {
-        if (sCount < 8) {
+        if (sCount < 24) {
           sY[sCount] = ev.y;
           sTun[sCount] = (meta & WM.tunnel) ? 1 : 0;
           sMain[sCount] = ev.isMain ? 1 : 0;
@@ -704,11 +704,13 @@ export class WorldData {
     }
 
     // 跨海大桥兜底（如地图传送 curY=1e4 到桥面，避免落入海底）
-    if (groundY < 0.2 && d > 0.2 && curY >= d - 2.4) return d;
+    if (groundY < 0.2 && d > 0.2 && curY >= d - 1.5) return d;
     // 桥头引坡与地面道路平接处取较高渲染面，杜绝接缝下陷
-    if (Math.abs(d - groundY) < 0.45 && Math.abs(d - curY) < 2.4) return Math.max(d, groundY);
-    // 正常行驶/步行在桥面或连续匝道上（±2.4 m 连续窗口，远低于 4.5 m+ 桥下净空，绝不误吸桥下地面车辆）
-    if (Math.abs(d - curY) < 2.4 && (Math.abs(d - curY) <= Math.abs(groundY - curY) + 0.6 || d > groundY)) return d;
+    if (Math.abs(d - groundY) < 0.45 && d - curY < 1.15 && curY - d < 2.4) return Math.max(d, groundY);
+    // 正常行驶/步行在桥面或连续匝道上：
+    // 向上吸附严格限制 < 1.15 m（防止地面车辆被 1.7 m+ 跨线桥/天桥吸上去卡在护栏内），
+    // 向下连续追踪放宽至 2.4 m（保证高速下坡/过桥不掉穿）
+    if (d - curY < 1.15 && curY - d < 2.4 && (Math.abs(d - curY) <= Math.abs(groundY - curY) + 0.5 || d > groundY)) return d;
     // 从高处下落到桥面上方（避免穿桥掉落到下方地面）
     if (d <= curY + 0.5 && curY - d < 4.0 && d > groundY) return d;
     return groundY;
