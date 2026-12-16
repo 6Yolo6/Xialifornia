@@ -143,6 +143,24 @@ export function SettingsBody({ game: g }: { game: Game }) {
     <h4>画质</h4>
     <div className="chips">{(Object.keys(QUALITY) as QualityKey[]).map((k) => <button key={k} className={ui.quality === k ? "on" : ""} onClick={() => g.applyQuality(k)}>{QUALITY[k].label}</button>)}</div>
     <p className="dim">低：关闭体积云与阴影、缩短加载半径（核显 / 低端设备）；中：默认；高 / 极高：更远的视距、更多车流与行人、体积云步数更高。当前近景半径 {QUALITY[g.quality].nearRadius} m，远景 {QUALITY[g.quality].farRadius} m。</p>
+    <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+      <h4>鼠标灵敏度</h4>
+      <span className="dim" style={{ fontVariantNumeric: "tabular-nums" }}>{ui.mouseSensitivity.toFixed(2)}×</span>
+    </div>
+    <input
+      type="range"
+      min={CONFIG.camera.minSensitivity}
+      max={CONFIG.camera.maxSensitivity}
+      step={CONFIG.camera.stepSensitivity}
+      value={ui.mouseSensitivity}
+      onChange={(e) => g.setMouseSensitivity(+e.target.value)}
+    />
+    <div className="chips small">
+      {([[0.5, "低 0.5×"], [0.8, "柔和 0.8×"], [1.0, "默认 1.0×"], [1.5, "快速 1.5×"], [2.0, "极快 2.0×"]] as [number, string][]).map(([v, lbl]) => (
+        <button key={v} className={Math.abs(ui.mouseSensitivity - v) < 0.01 ? "on" : ""} onClick={() => g.setMouseSensitivity(v)}>{lbl}</button>
+      ))}
+    </div>
+    <p className="dim">调节鼠标与触控旋转视角的速度（步行、驾驶、自由飞行与第一/第三人称均实时生效）。</p>
     <h4>触控虚拟手柄（手机 / 平板）</h4>
     <div className="chips">{([["auto", "自动检测"], ["on", "始终开启"], ["off", "关闭"]] as [TouchMode, string][]).map(([k, lbl]) => <button key={k} className={ui.touchMode === k ? "on" : ""} onClick={() => g.setTouchMode(k)}>{lbl}</button>)}</div>
     <p className="dim">手机端支持单指滑动屏幕旋转镜头、双指捏合调节镜头距离、左侧 360° 虚拟摇杆移动/转向，以及右侧情境动作按键和点击屏幕下方交互按钮。</p>

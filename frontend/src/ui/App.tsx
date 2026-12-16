@@ -17,7 +17,7 @@ function Menu({ game: g }: { game: Game }) {
   const items: [string, string, () => void, boolean?][] = [
     ["开始游戏", "从白城沙滩的傍晚开始新的厦门生活", () => g.start("new")], ["继续游戏", ui.hasSave ? "读取本地存档" : "暂无存档", () => g.start("continue"), !ui.hasSave],
     ["自由探索", "环岛路日落 · F4 自由飞行 · 共享单车 · 地图瞬移", () => g.start("free")], ["职业模拟", "快递员 · 外卖骑手 · 地铁上班族", () => g.start("jobs")],
-    ["机场体验", "翔安国际机场：投运准备观察 / 正式投运模拟", () => g.start("airport")], ["城市地图", "六区一岛 · 景点 · 地铁 · 轮渡", () => g.start("map")], ["设置", "画质 · 音量 · 操作说明 · 数据声明", () => setSet(true)],
+    ["机场体验", "翔安国际机场：投运准备观察 / 正式投运模拟", () => g.start("airport")], ["城市地图", "六区一岛 · 景点 · 地铁 · 轮渡", () => g.start("map")], ["设置", "画质 · 灵敏度 · 音量 · 操作说明", () => setSet(true)],
   ];
   return <div className="menu">
     <div className="mleft">

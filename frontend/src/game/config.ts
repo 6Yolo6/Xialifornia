@@ -42,6 +42,21 @@ export const CONFIG = {
     secondsPerRealSecond: 30, // 1 现实秒 = 30 游戏秒
   },
   player: { walk: 2.2, run: 6.4, jump: 5.2, gravity: 16, radius: 0.38, eye: 1.62, swimDepth: 1.25 },
+  camera: {
+    baseSensitivity: 0.0018, // rad/px at 1.00x (controlled, smooth default)
+    minSensitivity: 0.2,
+    maxSensitivity: 2.5,
+    defaultSensitivity: 1.0,
+    stepSensitivity: 0.05,
+    maxEventDeltaPx: 260,    // reject anomalous single-event pointer-lock warp spikes
+    maxFrameDeltaPx: 200,    // clamp per-frame pixel delta to prevent sudden snap/flip
+    lockWarmupEvents: 2,     // drop initial mousemove events right after pointer-lock acquisition
+    lockWarmupMs: 65,        // reject large spikes right after pointer-lock acquisition
+    pitchMin1P: -1.38,       // ~-79° (safe margin from ±π/2 gimbal singularity)
+    pitchMax1P: 1.38,        // ~+79°
+    pitchMin3P: -0.95,       // ~-54° (prevents camera burying underground / flipping over target)
+    pitchMax3P: 1.26,        // ~+72° (keeps horizontal orbit radius clear of vertical pole)
+  },
   vehicles: {
     bicycle: { name: "自行车", maxSpeed: 7.5, accel: 3.2, brake: 7, steer: 1.9, length: 1.8, width: 0.6, mode: "bike" as const },
     ebike: { name: "电动自行车", maxSpeed: 12.5, accel: 5.5, brake: 9, steer: 1.8, length: 1.8, width: 0.7, mode: "bike" as const, batteryKm: 48 },

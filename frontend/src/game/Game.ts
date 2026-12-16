@@ -32,7 +32,7 @@ export class Game {
   renderer: THREE.WebGLRenderer; scene = new THREE.Scene(); camera = new THREE.PerspectiveCamera(58, 1, 0.75, 65000);
   world = new WorldData(); input: Input; weather = new Weather();
   terrain!: Terrain; ocean!: Ocean; sky!: Sky; chunks!: Chunks; rain!: Rain; player!: Player; vehicles!: Vehicles; nav!: Nav;
-  quality: QualityKey = "medium"; floors: Floor[] = []; interactables: Interactable[] = []; systems: System[] = [];
+  quality: QualityKey = "medium"; mouseSensitivity = store.get().mouseSensitivity; floors: Floor[] = []; interactables: Interactable[] = []; systems: System[] = [];
   money = 300; card = 50; stats: Record<string, number> = { courier: 0, food: 0, commute: 0, flights: 0, ferry: 0, earned: 0, shared: 0 };
   simSpeed = 1; autopilot = false; walkTarget: { x: number; z: number; run: boolean } | null = null; paused = false; started = false; perf = { fps: 0, ms: 0, calls: 0, tris: 0 }; showPerf = false;
   private last = 0; private hudT = 0; private saveT = 0; private frames = 0; private fpsT = 0; private lastDistrict = ""; private wxWarned = ""; private taxiBusy = false;
@@ -190,6 +190,16 @@ export class Game {
     try { localStorage.setItem("xl-touch", mode); } catch {}
     store.set({ touchMode: mode });
   }
+  setMouseSensitivity(v: number) {
+    const C = CONFIG.camera;
+    const clamped = Math.max(
+      C.minSensitivity,
+      Math.min(C.maxSensitivity, Math.round((Number.isFinite(v) ? v : C.defaultSensitivity) * 100) / 100)
+    );
+    this.mouseSensitivity = clamped;
+    try { localStorage.setItem("xl-mouse-sens", String(clamped)); } catch {}
+    store.set({ mouseSensitivity: clamped });
+  }
   resetSession() {
     if (this.sys.fly?.active) this.sys.fly.forceExit();
     if (this.sys.director?.ride) this.sys.director.end();
@@ -266,6 +276,9 @@ export class Game {
       }
     }
     if (s.quality && QUALITY[s.quality as QualityKey] && s.quality !== this.quality) this.applyQuality(s.quality as QualityKey);
+    if (typeof s.mouseSensitivity === "number") {
+      try { if (localStorage.getItem("xl-mouse-sens") === null) this.setMouseSensitivity(s.mouseSensitivity); } catch {}
+    }
     this.player.teleport(s.x, s.z, s.y, s.yaw); store.toast(`已读取存档（${s.savedAt.replace("T", " ").slice(0, 16)}）`, "good");
   }
   save(quiet = false) {
@@ -283,6 +296,7 @@ export class Game {
       money: this.money, stats: this.stats, quality: this.quality, airportMode: this.sys.airport?.mode ?? "", card: this.card,
       visited: this.sys.landmarks ? [...this.sys.landmarks.visited] : undefined,
       gta: gta ? { mode: !!gta.gtaMode, paint: gta.selectedPaint, stunts, traps } : undefined,
+      mouseSensitivity: this.mouseSensitivity,
     };
     saveGame(d).then(() => { store.set({ hasSave: true }); if (!quiet) store.toast("进度已保存到本地 IndexedDB。", "good"); });
   }

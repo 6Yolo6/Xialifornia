@@ -11,6 +11,7 @@ export class Fly {
   name = "fly"; active = false; pos = new THREE.Vector3(); vel = new THREE.Vector3(); tier = 1; speed = 0; alt = 0;
   private saved = { dist: 6, first: false }; private tip = "";
   private camRoll = 0; private prevYaw = 0;
+  private _camEuler = new THREE.Euler(0, 0, 0, "YXZ");
   constructor(private g: Game) {}
 
   // 当前不能起飞/瞬移的原因；可以则返回 null
@@ -150,10 +151,13 @@ export class Fly {
 
   camera(): boolean {
     if (!this.active) return false;
-    const p = this.g.player, cam = this.g.camera, cp = Math.cos(p.camPitch);
-    p.rig.root.visible = false; cam.position.copy(this.pos);
-    cam.lookAt(this.pos.x + Math.sin(p.camYaw) * cp * 10, this.pos.y - Math.sin(p.camPitch) * 10, this.pos.z + Math.cos(p.camYaw) * cp * 10);
-    if (Math.abs(this.camRoll) > 1e-4) cam.rotateZ(this.camRoll);
+    const p = this.g.player, cam = this.g.camera, C = CONFIG.camera;
+    const pitch = Math.max(C.pitchMin1P, Math.min(C.pitchMax1P, p.camPitch));
+    p.rig.root.visible = false;
+    cam.position.copy(this.pos);
+    // 显式 YXZ 欧拉转四元数（含滚转），避免 lookAt + rotateZ 在高俯仰角产生万向节翻转
+    this._camEuler.set(-pitch, p.camYaw + Math.PI, this.camRoll, "YXZ");
+    cam.quaternion.setFromEuler(this._camEuler);
     return true;
   }
 }

@@ -7,6 +7,7 @@ import { makePerson, poseSit, poseWalk, PersonRig } from "./models";
 import { cloneGlb } from "../city/assets";
 
 export interface Floor { id: string; contains(x: number, z: number): boolean; y: number; noCollide?: boolean; clamp?(p: THREE.Vector3): void }
+const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 export class Player {
   pos = new THREE.Vector3(); vy = 0; yaw = 0; grounded = true; swimming = false;
@@ -18,6 +19,7 @@ export class Player {
   private coyoteT = 0; private jumpBufT = 0;
   private camDip = 0; private camDipVel = 0;
   private smoothDist = 6; private camLift = 0;
+  private _camEuler = new THREE.Euler(0, 0, 0, "YXZ");
   private _tmpP = { x: 0, z: 0 };
   private _tmpQ = { x: 0, z: 0 };
   constructor(private g: Game) {
@@ -30,6 +32,12 @@ export class Player {
       const armL = model.getObjectByName("ArmL") as THREE.Group | undefined;
       const armR = model.getObjectByName("ArmR") as THREE.Group | undefined;
       if (!body || !legL || !legR || !armL || !armR) return;
+      // 确保 GLB 角色鞋底严格对齐本地 y = 0，避免站立时陷入道路或浮空
+      model.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(model);
+      if (Number.isFinite(box.min.y) && Math.abs(box.min.y) > 1e-3 && Math.abs(box.min.y) < 3) {
+        model.position.y -= box.min.y;
+      }
       this.rig.root.clear();
       this.rig.root.add(model);
       this.rig.body = body;
@@ -44,15 +52,29 @@ export class Player {
     this.pos.set(x, y ?? this.g.groundAt(x, z, 1e4), z);
     this.vy = 0; this.vx = 0; this.vz = 0; this.grounded = true;
     this.coyoteT = 0; this.jumpBufT = 0; this.camDip = 0; this.camDipVel = 0; this.camLift = 0;
-    if (yaw !== undefined) { this.yaw = yaw; this.camYaw = yaw; }
+    if (yaw !== undefined) { this.yaw = wrapAngle(yaw); this.camYaw = wrapAngle(yaw); }
     this.g.chunks.update(this.g.camera.position, x, z);
   }
 
-  look(dt: number) {
-    const i = this.g.input, s = 0.0024;
-    if (i.dx || i.dy) { this.camYaw -= i.dx * s; this.camPitch = Math.max(-1.2, Math.min(1.35, this.camPitch + i.dy * s)); this.lastLook = performance.now(); }
+  look(_dt: number) {
+    const i = this.g.input;
+    const C = CONFIG.camera;
+    const s = C.baseSensitivity * this.g.mouseSensitivity;
+    const isFreeOr1P = this.firstPerson || !!this.g.sys.fly?.active;
+    const pMin = isFreeOr1P ? C.pitchMin1P : C.pitchMin3P;
+    const pMax = isFreeOr1P ? C.pitchMax1P : C.pitchMax3P;
+    if (i.dx || i.dy) {
+      this.camYaw = wrapAngle(this.camYaw - i.dx * s);
+      this.camPitch = Math.max(pMin, Math.min(pMax, this.camPitch + i.dy * s));
+      this.lastLook = performance.now();
+    }
     if (i.wheel) this.camDist = Math.max(2.2, Math.min(60, this.camDist * (1 + i.wheel * 0.12)));
-    if (i.hit("KeyV")) this.firstPerson = !this.firstPerson;
+    if (i.hit("KeyV")) {
+      this.firstPerson = !this.firstPerson;
+      if (!this.firstPerson) {
+        this.camPitch = Math.max(C.pitchMin3P, Math.min(C.pitchMax3P, this.camPitch));
+      }
+    }
   }
 
   updateFoot(dt: number, auto?: { x: number; z: number; run: boolean } | null) {
@@ -196,34 +218,43 @@ export class Player {
   }
 
   updateCamera(dt: number, target: THREE.Vector3, followYaw: number | null, extra = 0) {
-    const cam = this.g.camera, g = this.g;
+    const cam = this.g.camera, g = this.g, C = CONFIG.camera;
     if (followYaw !== null && performance.now() - this.lastLook > 2200) {
-      let d = followYaw - this.camYaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+      const d = wrapAngle(followYaw - this.camYaw);
       const curSpd = g.vehicles.current ? Math.abs(g.vehicles.current.speed) : 0;
       const followRate = 2.2 + Math.min(2.6, curSpd * 0.06);
-      this.camYaw += d * Math.min(1, dt * followRate);
+      this.camYaw = wrapAngle(this.camYaw + d * (1 - Math.exp(-dt * followRate)));
+    } else {
+      this.camYaw = wrapAngle(this.camYaw);
     }
-    const lx = Math.sin(this.camYaw), lz = Math.cos(this.camYaw), cp = Math.cos(this.camPitch), sp = Math.sin(this.camPitch);
+    const lx = Math.sin(this.camYaw), lz = Math.cos(this.camYaw);
     const ty = target.y + this.camDip;
     if (this.firstPerson) {
+      const pitch = Math.max(C.pitchMin1P, Math.min(C.pitchMax1P, this.camPitch));
       cam.position.set(target.x + lx * 0.12, ty, target.z + lz * 0.12);
-      cam.lookAt(target.x + lx * cp * 10, ty - sp * 10, target.z + lz * cp * 10);
+      // 显式 YXZ 欧拉转四元数，彻底消除 lookAt 在高俯仰角附近的万向节翻转
+      this._camEuler.set(-pitch, this.camYaw + Math.PI, 0, "YXZ");
+      cam.quaternion.setFromEuler(this._camEuler);
       return;
     }
+    const pitch = Math.max(C.pitchMin3P, Math.min(C.pitchMax3P, this.camPitch));
+    this.camPitch = pitch;
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
     const desiredDist = (this.floor && this.floor.id !== "airport" && !extra ? Math.min(this.camDist, 3.6) : this.camDist) + extra;
-    this.smoothDist += (desiredDist - this.smoothDist) * Math.min(1, dt * 8);
+    this.smoothDist += (desiredDist - this.smoothDist) * (1 - Math.exp(-dt * 8));
     const dist = this.smoothDist;
     const cx = target.x - lx * cp * dist, cz = target.z - lz * cp * dist;
     let cy = ty + sp * dist + 0.4;
     let neededLift = 0;
     if (!this.floor && !g.floorAt(cx, cz, cy)) {
-      const gy = Math.max(g.world.surfaceAt(cx, cz, target.y), target.y > 0 ? env.uSea.value : -1e9) + 0.4;
+      const gy = Math.max(g.groundAt(cx, cz, target.y), target.y > 0 ? env.uSea.value : -1e9) + 0.4;
       if (cy < gy && gy - target.y < 30) neededLift = gy - cy;
     }
     // 地形防穿模抬升快速响应，回落平滑过渡，消除起伏路面镜头跳变
     const liftRate = neededLift > this.camLift ? 18 : 6.5;
-    this.camLift += (neededLift - this.camLift) * Math.min(1, dt * liftRate);
+    this.camLift += (neededLift - this.camLift) * (1 - Math.exp(-dt * liftRate));
     cy += this.camLift;
+    cam.up.set(0, 1, 0);
     cam.position.set(cx, cy, cz);
     cam.lookAt(target.x, ty + 0.2, target.z);
   }

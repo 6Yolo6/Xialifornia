@@ -1,5 +1,6 @@
 // 极简可订阅状态仓库：游戏逻辑写入，React 界面读取。
 import { useSyncExternalStore } from "react";
+import { CONFIG } from "./config";
 
 export interface Toast { id: number; text: string; kind: "info" | "good" | "warn" | "bad"; until: number }
 export interface NavInfo { name: string; dist: number; eta: number; mode: string; next: string; ok: boolean }
@@ -14,7 +15,7 @@ export interface UIState {
     gtaMode: boolean; wanted: number; wantedBlink: boolean; evading: boolean; evadeSec: number; nearestPolice: number; drift: boolean; driftScore: number; driftMult: number; nitro: number | null; boosting: boolean; airborne: boolean; airDist: number; parachute: boolean; altitude: number | null };
   nav: NavInfo | null; prompt: string | null; actions: ActionPrompt[]; task: { title: string; lines: string[]; timer?: string } | null;
   toasts: Toast[]; phoneTab: string; version: number; hasSave: boolean; quality: string;
-  subtitle: string | null; fade: number; touchMode: TouchMode;
+  subtitle: string | null; fade: number; touchMode: TouchMode; mouseSensitivity: number;
 }
 
 const initTouchMode = (): TouchMode => {
@@ -25,12 +26,25 @@ const initTouchMode = (): TouchMode => {
   return "auto";
 };
 
+const initMouseSensitivity = (): number => {
+  try {
+    const raw = localStorage.getItem("xl-mouse-sens");
+    if (raw !== null) {
+      const n = Number(raw);
+      if (Number.isFinite(n)) {
+        return Math.max(CONFIG.camera.minSensitivity, Math.min(CONFIG.camera.maxSensitivity, Math.round(n * 100) / 100));
+      }
+    }
+  } catch {}
+  return CONFIG.camera.defaultSensitivity;
+};
+
 type L = () => void;
 class Store {
   state: UIState = {
     screen: "loading", loading: { msg: "启动中", f: 0 }, error: "", panel: null,
     hud: { date: "", time: "", weather: "", scene: "", temp: 0, humidity: 0, wind: 0, tide: 0, sunrise: "", sunset: "", season: "", money: 0, district: "", road: "", vehicle: "步行", speed: 0, battery: null, mode: "foot", fps: 0, lonlat: "", view: "第三人称", autopilot: false, rental: null, music: null, gtaMode: false, wanted: 0, wantedBlink: false, evading: false, evadeSec: 0, nearestPolice: 999, drift: false, driftScore: 0, driftMult: 1, nitro: null, boosting: false, airborne: false, airDist: 0, parachute: false, altitude: null },
-    nav: null, prompt: null, actions: [], task: null, toasts: [], phoneTab: "orders", version: 0, hasSave: false, quality: "medium", subtitle: null, fade: 0, touchMode: initTouchMode(),
+    nav: null, prompt: null, actions: [], task: null, toasts: [], phoneTab: "orders", version: 0, hasSave: false, quality: "medium", subtitle: null, fade: 0, touchMode: initTouchMode(), mouseSensitivity: initMouseSensitivity(),
   };
   private ls = new Set<L>(); private tid = 0;
   subscribe = (l: L) => { this.ls.add(l); return () => this.ls.delete(l); };
