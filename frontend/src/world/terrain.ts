@@ -274,15 +274,17 @@ export class Terrain {
     for (const m of this.mats) m.uniforms.uGround.value = tex;
   }
   build(levels: number, grid: number) {
-    if (this.mats.length === levels && this.group.children[0]?.userData.grid === grid) return;
+    // 近景增加 8 m / 16 m 两级细密 clipmap（每 32 m 高度格做 4x4 双线性细分），使渲染地形与 WorldData.heightAt 误差收敛至 1~2 cm
+    const totalLevels = levels + 2;
+    if (this.mats.length === totalLevels && this.group.children[0]?.userData.grid === grid) return;
     this.group.clear();
     this.mats.forEach((m) => m.dispose()); this.mats = [];
     this.geos.forEach((g) => g.dispose()); this.geos = [];
     const gSolid = makeClipGeo(grid, false);
     const gRing = makeClipGeo(grid, true);
     this.geos.push(gSolid, gRing);
-    for (let l = 0; l < levels; l++) {
-      const mat = new THREE.ShaderMaterial({ uniforms: { ...env, ...worldTex, uScale: { value: 32 * 2 ** l }, uLevel: { value: l }, uOrigin: { value: new THREE.Vector2() }, uInner: { value: new THREE.Vector4() } }, vertexShader: VERT, fragmentShader: FRAG });
+    for (let l = 0; l < totalLevels; l++) {
+      const mat = new THREE.ShaderMaterial({ uniforms: { ...env, ...worldTex, uScale: { value: 8 * 2 ** l }, uLevel: { value: l }, uOrigin: { value: new THREE.Vector2() }, uInner: { value: new THREE.Vector4() } }, vertexShader: VERT, fragmentShader: FRAG });
       const mesh = new THREE.Mesh(l === 0 ? gSolid : gRing, mat); mesh.frustumCulled = false; mesh.userData.grid = grid;
       this.mats.push(mat); this.group.add(mesh);
     }
@@ -290,7 +292,7 @@ export class Terrain {
   update(cam: THREE.Vector3) {
     let px = 0, pz = 0, ph = 0;
     for (let l = 0; l < this.mats.length; l++) {
-      const s = 32 * 2 ** l, snap = s * 2, u = this.mats[l].uniforms, grid = (this.group.children[l] as THREE.Mesh).userData.grid;
+      const s = 8 * 2 ** l, snap = s * 2, u = this.mats[l].uniforms, grid = (this.group.children[l] as THREE.Mesh).userData.grid;
       const cx = Math.round(cam.x / snap) * snap, cz = Math.round(cam.z / snap) * snap;
       u.uOrigin.value.set(cx, cz);
       u.uInner.value.set(px, pz, ph - s * 0.12, l > 0 ? 1 : 0);

@@ -33,6 +33,9 @@ const HERO_CORES: HeroCore[] = [
 
 const OX = -24576, OZ = -45056, CELL = 32, W = 1921;
 const TM = { a: 6378137, e2: 0.0066943799901413165 }; // WGS84
+const WM = { palmCoast: 1, urban: 2, struct: 4, tunnel: 8, skyWalk: 16, skyBike: 32 };
+const isHuandaoName = (rname: string) =>
+  (rname.includes("环岛南路") || rname.includes("环岛东路") || rname.includes("环岛路") || rname.includes("五缘湾道") || rname.includes("环岛北路")) && !rname.includes("干道");
 const SPEED: Record<Mode, number[]> = {
   car: [25, 20, 15, 13, 11, 8, 5, 0, 0, 0, 4, 0],
   bike: [0, 6, 9, 9, 9, 8, 7, 5, 3, 10, 5, 0],
@@ -55,6 +58,14 @@ export class WorldData {
   private heroCells = new Map<number, HeroCore[]>();
   private _seenIds = new Int32Array(256);
   private _deckInfo = { valid: false, y: 0, isTunnel: false, isBridge: false };
+  private _evalOut = { hit: false, y: 0, isMain: false };
+  private _sY = new Float32Array(24);
+  private _sTun = new Uint8Array(24);
+  private _sMain = new Uint8Array(24);
+  private wayMeta!: Uint8Array;
+  private wayBaseLift!: Float32Array;
+  private wayDeckHw!: Float32Array;
+  private wayFullHw!: Float32Array;
   private _obbOut = { nx: 0, nz: 0, pen: 0 };
   private _probe = { x: 0, z: 0 };
   version = "";
@@ -78,10 +89,62 @@ export class WorldData {
     onProgress("建立路网空间索引与寻路图", 0.75);
     // 游戏规则（与现实一致）：鼓浪屿全岛禁行机动车。OSM 中岛上的内部道路默认带机动车路权，这里统一去除。
     for (let w = 0; w < this.wayClass.length; w++) for (let i = this.wayStart[w]; i < this.wayStart[w + 1]; i++) { const n = this.wayNodes[i] * 3; if (this.districtAt(this.nodes[n], this.nodes[n + 1]) === "gulangyu") { this.wayFlags[w] &= ~F.car; break; } }
+    this.buildRoadMeta();
     this.buildIndex();
     this.buildGraph();
     this.buildComponents();
     this.buildHeroIndex();
+  }
+
+  // 预计算每条道路的渲染断面元数据（与 chunk.worker.ts 单一真源公式完全一致），供 surfaceAt / deckAt 零分配 O(1) 查询
+  private buildRoadMeta() {
+    const nw = this.wayClass.length;
+    this.wayMeta = new Uint8Array(nw);
+    this.wayBaseLift = new Float32Array(nw);
+    this.wayDeckHw = new Float32Array(nw);
+    this.wayFullHw = new Float32Array(nw);
+    for (let w = 0; w < nw; w++) {
+      const cls = this.wayClass[w], fl = this.wayFlags[w], hw = this.wayWidth[w] / 16;
+      const rname = this.roadNames[this.wayName[w]] || "";
+      const struct = (fl & (F.bridge | F.tunnel | F.deck)) !== 0;
+      const isTunnel = (fl & F.tunnel) !== 0;
+      const isPalmCoast = ((fl & F.palm) !== 0 || isHuandaoName(rname)) && cls >= 1 && cls <= 4 && !(fl & (F.tunnel | F.link));
+      const urban = cls >= 1 && cls <= 5 && (fl & F.foot) !== 0 && !(fl & F.link);
+      const isSkyWalk = (cls === 8 || cls === 7) && struct && !isTunnel;
+      const isSkyBike = cls === 9 && struct && !isTunnel;
+      let meta = 0;
+      if (isPalmCoast) meta |= WM.palmCoast;
+      if (urban) meta |= WM.urban;
+      if (struct) meta |= WM.struct;
+      if (isTunnel) meta |= WM.tunnel;
+      if (isSkyWalk) meta |= WM.skyWalk;
+      if (isSkyBike) meta |= WM.skyBike;
+      this.wayMeta[w] = meta;
+
+      const zJitter = (((Math.imul(w + 1, 2654435761) >>> 0) % 12) * (struct ? 0.004 : 0.006));
+      this.wayBaseLift[w] = cls === 11
+        ? (struct ? 0.05 : 0.18)
+        : (struct ? (isTunnel ? 0.03 + zJitter * 0.5 : 0.045 + zJitter) : 0.10 + (8 - Math.min(cls, 8)) * 0.016 + zJitter);
+
+      const deckHw = cls === 11 ? 2.2 : isSkyWalk ? Math.max(hw, 1.55) : isSkyBike ? Math.max(hw, 1.85) : hw;
+      this.wayDeckHw[w] = deckHw;
+
+      let fullHw = deckHw;
+      if (cls === 11) {
+        fullHw = 2.2 + (struct ? 0.5 : 0.15);
+      } else if (struct) {
+        if (isTunnel) fullHw = hw + 0.55;
+        else if (isSkyWalk || isSkyBike) fullHw = deckHw + 0.65;
+        else if (isPalmCoast) fullHw = hw + 4.90 + 0.65;
+        else if (urban) fullHw = hw + (cls === 5 ? 1.6 : 2.5) + 0.65;
+        else fullHw = hw + 0.65;
+      } else {
+        if (isPalmCoast) fullHw = hw + 7.68 + 0.15;
+        else if (urban) fullHw = hw + (cls === 5 ? 1.6 : 2.5) + 0.15;
+        else fullHw = hw + 0.15;
+      }
+      this.wayFullHw[w] = fullHw;
+    }
   }
 
   private buildHeroIndex() {
@@ -141,9 +204,9 @@ export class WorldData {
         for (let i = wayStart[w]; i < wayStart[w + 1] - 1; i++) {
           const a = wayNodes[i] * 3, b = wayNodes[i + 1] * 3;
           const ax = nodes[a], az = nodes[a + 1], bx = nodes[b], bz = nodes[b + 1];
-          // 精确登记：路段（外扩 PAD 米，覆盖路面半宽）与网格单元矩形相交即登记，
-          // 保证 deckAt / nearestRoad 在单元边角处也能查到该路段（长隧道/桥梁的稀疏节点尤其需要）。
-          const PAD = 14, c0 = Math.max(0, Math.floor((Math.min(ax, bx) - PAD - OX) / 128)), c1 = Math.min(n - 1, Math.floor((Math.max(ax, bx) + PAD - OX) / 128)), r0 = Math.max(0, Math.floor((Math.min(az, bz) - PAD - OZ) / 128)), r1 = Math.min(n - 1, Math.floor((Math.max(az, bz) + PAD - OZ) / 128));
+          // 精确登记：路段（外扩 PAD=24 m，完整覆盖含环岛路四层滨海慢行带在内的最大半宽）与网格单元矩形相交即登记，
+          // 保证 surfaceAt / deckAt 单格查询在任意边界与边角处零漏检。
+          const PAD = 24, c0 = Math.max(0, Math.floor((Math.min(ax, bx) - PAD - OX) / 128)), c1 = Math.min(n - 1, Math.floor((Math.max(ax, bx) + PAD - OX) / 128)), r0 = Math.max(0, Math.floor((Math.min(az, bz) - PAD - OZ) / 128)), r1 = Math.min(n - 1, Math.floor((Math.max(az, bz) + PAD - OZ) / 128));
           const dx = bx - ax, dz = bz - az;
           for (let cz = r0; cz <= r1; cz++) for (let cx = c0; cx <= c1; cx++) {
             if (c0 !== c1 && r0 !== r1) { // 斜向路段：线段与外扩矩形做 slab 裁剪
@@ -267,37 +330,124 @@ export class WorldData {
     return best;
   }
 
-  // 桥面/隧道路面：返回与 curY 垂直距离最近的结构路面高度
+  // 桥面/隧道路面半宽（与 chunk.worker.ts 完全一致）
   deckHalfWidth(w: number): number {
-    const hw = this.wayWidth[w] / 16, cls = this.wayClass[w], fl = this.wayFlags[w];
+    const hw = this.wayWidth[w] / 16, cls = this.wayClass[w], meta = this.wayMeta[w];
     if (cls === 7 || cls === 8) return Math.max(hw, 1.55);
     if (cls === 9) return Math.max(hw, 1.85);
-    if ((fl & F.palm) && cls >= 1 && cls <= 4 && !(fl & F.link)) return hw + 4.9;
-    if (cls >= 1 && cls <= 5 && (fl & F.foot) && !(fl & F.link)) return hw + (cls === 5 ? 1.6 : 2.5);
+    if (meta & WM.palmCoast) return hw + 4.9;
+    if (meta & WM.urban) return hw + (cls === 5 ? 1.6 : 2.5);
     return hw;
   }
-  deckAt(x: number, z: number, curY: number): number | null {
-    const n = this.gN, cx0 = ((x - OX) / 128) | 0, cz0 = ((z - OZ) / 128) | 0;
-    const { nodes, wayStart, wayNodes } = this;
-    let best: number | null = null, bd = 1e9;
-    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
-      const cx = cx0 + dx, cz = cz0 + dz;
-      if (cx < 0 || cz < 0 || cx >= n || cz >= n) continue;
-      const c = cz * n + cx;
-      for (let p = this.gStart[c]; p < this.gStart[c + 1]; p++) {
-        const item = this.gItems[p], w = item >>> 10;
-        if (!(this.wayFlags[w] & (F.bridge | F.tunnel | F.deck))) continue;
-        const sg = item & 1023, a = wayNodes[wayStart[w] + sg] * 3, b = wayNodes[wayStart[w] + sg + 1] * 3;
-        const ax = nodes[a], az = nodes[a + 1], sx = nodes[b] - ax, sz = nodes[b + 1] - az, l2 = sx * sx + sz * sz || 1;
-        const t = ((x - ax) * sx + (z - az) * sz) / l2;
-        if (t < -0.04 || t > 1.04) continue;
-        const tc = Math.max(0, Math.min(1, t)), ex = x - ax - sx * tc, ez = z - az - sz * tc, lim = this.deckHalfWidth(w) + 0.9;
-        if (ex * ex + ez * ez > lim * lim) continue;
-        const y = nodes[a + 2] + (nodes[b + 2] - nodes[a + 2]) * tc, dv = Math.abs(y - curY);
-        if (dv < bd) { bd = dv; best = y; }
+
+  // 与 chunk.worker.ts raisedRibbon 完全一致的贴地路面横断面顶面高程公式（零分配）
+  private ribbonDrapeY(
+    px: number, pz: number, nx: number, nz: number,
+    off: number, hw: number, lift: number, lat: number, levelRefOff?: number
+  ): number {
+    const cxp = px + nx * off, czp = pz + nz * off;
+    const lx = px + nx * (off - hw), lz = pz + nz * (off - hw);
+    const rx = px + nx * (off + hw), rz = pz + nz * (off + hw);
+    const hC = this.heightAt(cxp, czp), hL = this.heightAt(lx, lz), hR = this.heightAt(rx, rz);
+    const refY = levelRefOff !== undefined ? this.heightAt(px + nx * levelRefOff, pz + nz * levelRefOff) : hC;
+    let yl = Math.max(hL, refY - 0.10) + lift;
+    let yr = Math.max(hR, refY - 0.10) + lift;
+    const midNeed = (levelRefOff !== undefined ? Math.max(hC, refY - 0.10) : hC) + lift;
+    const midCur = (yl + yr) * 0.5;
+    if (midCur < midNeed) { const bump = midNeed - midCur; yl += bump; yr += bump; }
+    const u = Math.max(0, Math.min(1, (lat - (off - hw)) / (2 * hw || 1)));
+    return yl + (yr - yl) * u;
+  }
+
+  // 精确计算某条道路在投影点 (px, pz)、右向单位法线 (nx, nz)、有符号横向偏移 lat 处的渲染顶面高度（写入 _evalOut，零分配）
+  private evalWaySurface(w: number, px: number, pz: number, rawY: number, nx: number, nz: number, lat: number) {
+    const out = this._evalOut;
+    out.hit = false; out.y = 0; out.isMain = false;
+    const meta = this.wayMeta[w], cls = this.wayClass[w], fl = this.wayFlags[w];
+    const hw = this.wayWidth[w] / 16, deckHw = this.wayDeckHw[w], baseLift = this.wayBaseLift[w];
+    const absLat = Math.abs(lat), side = lat >= 0 ? 1 : -1;
+    const struct = (meta & WM.struct) !== 0;
+
+    if (cls === 11) {
+      if (absLat <= (struct ? 2.7 : 2.35)) {
+        out.hit = true; out.isMain = true;
+        out.y = struct ? rawY + baseLift : this.ribbonDrapeY(px, pz, nx, nz, 0, 2.2, baseLift, lat);
       }
+      return out;
     }
-    return best;
+
+    if (struct) {
+      if (absLat <= deckHw) {
+        out.hit = true; out.isMain = true; out.y = rawY + baseLift;
+        return out;
+      }
+      if (meta & WM.tunnel) {
+        if (absLat <= hw + 0.55) { out.hit = true; out.isMain = true; out.y = rawY + baseLift; }
+        return out;
+      }
+      if (meta & WM.palmCoast) {
+        const validSide = !(fl & F.oneway) || side > 0;
+        const d = absLat - hw;
+        if (validSide && d <= 2.40) { out.hit = true; out.isMain = false; out.y = rawY + 0.10; }
+        else if (validSide && d <= 5.55) { out.hit = true; out.isMain = false; out.y = rawY + 0.14; }
+        else if (d <= 0.65) { out.hit = true; out.isMain = true; out.y = rawY + baseLift; }
+        return out;
+      }
+      if (meta & WM.urban) {
+        const sw = cls === 5 ? 1.6 : 2.5;
+        if (absLat - hw <= sw + 0.65) { out.hit = true; out.isMain = false; out.y = rawY + 0.12; }
+        return out;
+      }
+      if (absLat <= deckHw + 0.65) { out.hit = true; out.isMain = true; out.y = rawY + baseLift; }
+      return out;
+    }
+
+    // 地面道路：主车行道 + 环岛路四层慢行带 + 城区人行道
+    if (absLat <= deckHw) {
+      out.hit = true; out.isMain = true;
+      out.y = this.ribbonDrapeY(px, pz, nx, nz, 0, deckHw, baseLift, lat);
+      return out;
+    }
+    if (meta & WM.palmCoast) {
+      const d = absLat - hw;
+      if ((fl & F.oneway) && side < 0) {
+        if (d <= 0.48) {
+          out.hit = true; out.isMain = false;
+          out.y = this.ribbonDrapeY(px, pz, nx, nz, -(hw + 0.18), 0.18, baseLift + 0.10, lat, 0);
+        }
+      } else if (d <= 0.28) {
+        out.hit = true; out.isMain = false;
+        out.y = this.ribbonDrapeY(px, pz, nx, nz, side * (hw + 0.14), 0.14, baseLift + 0.08, lat, side * hw);
+      } else if (d <= 1.48) {
+        out.hit = true; out.isMain = false;
+        out.y = this.ribbonDrapeY(px, pz, nx, nz, side * (hw + 0.88), 0.60, baseLift + 0.16, lat, side * hw);
+      } else if (d <= 4.28) {
+        out.hit = true; out.isMain = false;
+        out.y = this.ribbonDrapeY(px, pz, nx, nz, side * (hw + 2.88), 1.40, baseLift + 0.10, lat, side * hw);
+      } else if (d <= 7.83) {
+        out.hit = true; out.isMain = false;
+        out.y = this.ribbonDrapeY(px, pz, nx, nz, side * (hw + 5.98), 1.70, baseLift + 0.14, lat, side * hw);
+      }
+      return out;
+    }
+    if (meta & WM.urban) {
+      const sw = cls === 5 ? 1.6 : 2.5, d = absLat - hw;
+      if (d <= sw + 0.15) {
+        out.hit = true; out.isMain = false;
+        out.y = this.ribbonDrapeY(px, pz, nx, nz, side * (hw + sw * 0.5), sw * 0.5, baseLift + 0.11, lat, side * hw);
+      }
+      return out;
+    }
+    if (absLat <= deckHw + 0.15) {
+      out.hit = true; out.isMain = true;
+      out.y = this.ribbonDrapeY(px, pz, nx, nz, 0, deckHw, baseLift, lat);
+    }
+    return out;
+  }
+
+  deckAt(x: number, z: number, curY: number): number | null {
+    const info = this.deckInfoAt(x, z, curY);
+    return info.valid ? info.y : null;
   }
 
   // 3D 高度感知的路权查询：优先匹配当前高度层允许该交通方式通行的重叠/并行道路，避免紧邻人行道或桥下步行道误报禁行
@@ -321,7 +471,9 @@ export class WorldData {
         const hw = this.deckHalfWidth(w);
         const lim = hw + 4.5;
         if (d2 > lim * lim) continue;
-        const wy = (this.wayFlags[w] & (F.bridge | F.tunnel | F.deck)) ? (nodes[a + 2] + (nodes[b + 2] - nodes[a + 2]) * t) : this.heightAt(px, pz);
+        const wy = (this.wayMeta[w] & WM.struct)
+          ? (nodes[a + 2] + (nodes[b + 2] - nodes[a + 2]) * t + this.wayBaseLift[w])
+          : (this.heightAt(px, pz) + this.wayBaseLift[w]);
         if (Math.abs(wy - curY) > 3.4) continue;
         const d = Math.sqrt(d2), l = Math.sqrt(l2);
         const hit: RoadHit = { way: w, seg: sg, t, x: px, z: pz, y: wy, dist: d, a: ia, b: ib, dx: sx / l, dz: sz / l };
@@ -337,37 +489,59 @@ export class WorldData {
     return { onRoad: !!anyBest && anyD <= this.deckHalfWidth(anyBest.way) + 3.0, allowedHit: null, anyHit: anyBest, blockedWay };
   }
 
-  // 查询指定位置所处的结构路面信息（区分高架/桥面与隧道），零分配写入 _deckInfo
+  // 查询指定位置所处的结构路面信息（区分高架/桥面与隧道，含渲染 baseLift 与同层合流取高），零分配写入 _deckInfo
   private deckInfoAt(x: number, z: number, curY: number) {
     const info = this._deckInfo;
     info.valid = false; info.y = 0; info.isTunnel = false; info.isBridge = false;
-    const n = this.gN, cx0 = ((x - OX) / 128) | 0, cz0 = ((z - OZ) / 128) | 0;
-    const { nodes, wayStart, wayNodes } = this;
-    let bd = 1e9;
-    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
-      const cx = cx0 + dx, cz = cz0 + dz;
-      if (cx < 0 || cz < 0 || cx >= n || cz >= n) continue;
-      const c = cz * n + cx;
-      for (let p = this.gStart[c]; p < this.gStart[c + 1]; p++) {
-        const item = this.gItems[p], w = item >>> 10;
-        const fl = this.wayFlags[w];
-        if (!(fl & (F.bridge | F.tunnel | F.deck))) continue;
-        const sg = item & 1023, a = wayNodes[wayStart[w] + sg] * 3, b = wayNodes[wayStart[w] + sg + 1] * 3;
-        const ax = nodes[a], az = nodes[a + 1], sx = nodes[b] - ax, sz = nodes[b + 1] - az, l2 = sx * sx + sz * sz || 1;
-        const t = ((x - ax) * sx + (z - az) * sz) / l2;
-        if (t < -0.04 || t > 1.04) continue;
-        const tc = Math.max(0, Math.min(1, t)), ex = x - ax - sx * tc, ez = z - az - sz * tc;
-        const isTun = (fl & F.tunnel) !== 0;
-        const lim = isTun ? (this.wayWidth[w] / 16 + 0.55) : (this.deckHalfWidth(w) + 1.0);
-        if (ex * ex + ez * ez > lim * lim) continue;
-        const y = nodes[a + 2] + (nodes[b + 2] - nodes[a + 2]) * tc, dv = Math.abs(y - curY);
-        if (dv < bd) {
-          bd = dv; info.valid = true; info.y = y;
-          info.isTunnel = isTun;
-          info.isBridge = (fl & (F.bridge | F.deck)) !== 0 && !isTun;
-        }
+    const n = this.gN, cx0 = Math.floor((x - OX) / 128), cz0 = Math.floor((z - OZ) / 128);
+    if (cx0 < 0 || cz0 < 0 || cx0 >= n || cz0 >= n) return info;
+    const { nodes, wayStart, wayNodes, wayMeta, wayFullHw } = this;
+    const c = cz0 * n + cx0;
+    const sY = this._sY, sTun = this._sTun, sMain = this._sMain;
+    let sCount = 0;
+    for (let p = this.gStart[c]; p < this.gStart[c + 1]; p++) {
+      const item = this.gItems[p], w = item >>> 10;
+      const meta = wayMeta[w];
+      if (!(meta & WM.struct)) continue;
+      const sg = item & 1023, a = wayNodes[wayStart[w] + sg] * 3, b = wayNodes[wayStart[w] + sg + 1] * 3;
+      const ax = nodes[a], az = nodes[a + 1], sx = nodes[b] - ax, sz = nodes[b + 1] - az, l2 = sx * sx + sz * sz || 1;
+      const t = ((x - ax) * sx + (z - az) * sz) / l2;
+      const tc = Math.max(0, Math.min(1, t));
+      const px = ax + sx * tc, pz = az + sz * tc, ex = x - px, ez = z - pz;
+      const maxHw = wayFullHw[w] + 0.25;
+      if (ex * ex + ez * ez > maxHw * maxHw) continue;
+      const len = Math.sqrt(l2);
+      if (t < 0 && -t * len > 1.5) continue;
+      if (t > 1 && (t - 1) * len > 1.5) continue;
+      const nx = -sz / len, nz = sx / len;
+      const lat = ex * nx + ez * nz;
+      const rawY = nodes[a + 2] + (nodes[b + 2] - nodes[a + 2]) * tc;
+      const ev = this.evalWaySurface(w, px, pz, rawY, nx, nz, lat);
+      if (!ev.hit) continue;
+      if (sCount < 24) {
+        sY[sCount] = ev.y;
+        sTun[sCount] = (meta & WM.tunnel) ? 1 : 0;
+        sMain[sCount] = ev.isMain ? 1 : 0;
+        sCount++;
       }
     }
+    if (sCount === 0) return info;
+    let bestIdx = 0, bd = Math.abs(sY[0] - curY);
+    for (let i = 1; i < sCount; i++) {
+      const dv = Math.abs(sY[i] - curY);
+      if (dv < bd) { bd = dv; bestIdx = i; }
+    }
+    const refY = sY[bestIdx];
+    let topMain = -1e9, topAny = -1e9, topTun = sTun[bestIdx] !== 0;
+    for (let i = 0; i < sCount; i++) {
+      if (Math.abs(sY[i] - refY) > 0.65) continue;
+      if (sY[i] > topAny) { topAny = sY[i]; topTun = sTun[i] !== 0; }
+      if (sMain[i] && sY[i] > topMain) { topMain = sY[i]; topTun = sTun[i] !== 0; }
+    }
+    info.valid = true;
+    info.y = topMain > -1e8 ? topMain : topAny;
+    info.isTunnel = topTun;
+    info.isBridge = !topTun;
     return info;
   }
 
@@ -410,7 +584,7 @@ export class WorldData {
         const rawT = ((p.x - ax) * sx + (p.z - az) * sz) / l2;
         const t = Math.max(0, Math.min(1, rawT));
         const px = ax + sx * t, pz = az + sz * t;
-        const wy = nodes[a + 2] + (nodes[b + 2] - nodes[a + 2]) * t;
+        const wy = nodes[a + 2] + (nodes[b + 2] - nodes[a + 2]) * t + this.wayBaseLift[w];
         if (Math.abs(wy - curY) > 2.6) continue;
         const l = Math.sqrt(l2), tx = sx / l, tz = sz / l;
         const segTunnel = (fl & F.tunnel) !== 0;
@@ -454,14 +628,90 @@ export class WorldData {
     return res;
   }
 
-  // 可站立表面：优先垂直距离 3 m 内的桥面/隧道，否则为地形
+  // 统一可站立/可行驶表面单一真源（零分配）：
+  // 精确匹配 chunk.worker.ts 渲染的地面道路（含 baseLift + 横坡找平 + 人行道 + 环岛路四层滨海慢行带）、桥梁/高架/匝道/栈桥、隧道与地形高度。
   surfaceAt(x: number, z: number, curY: number): number {
-    const t = this.heightAt(x, z), d = this.deckAt(x, z, curY);
-    // 只有与当前高度连续（±1.5 m）的结构路面才会被“踩上”：匝道在端点处与地面连续，
-    // 这样不会被相邻的另一幅高架/隧道引道（高差数米）误吸附而形成台阶。
-    if (d !== null && Math.abs(d - curY) < 1.5 && (Math.abs(d - curY) <= Math.abs(t - curY) + 0.6 || d > t)) return d;
-    if (d !== null && t > curY + 3.2 && d < t) return d; // 隧道内：地形在头顶
-    return t;
+    const terrainY = this.heightAt(x, z);
+    const n = this.gN, cx0 = Math.floor((x - OX) / 128), cz0 = Math.floor((z - OZ) / 128);
+    if (cx0 < 0 || cz0 < 0 || cx0 >= n || cz0 >= n) return terrainY;
+    const { nodes, wayStart, wayNodes, wayMeta, wayFullHw } = this;
+    const c = cz0 * n + cx0;
+    const sY = this._sY, sTun = this._sTun, sMain = this._sMain;
+    let sCount = 0;
+    let surfMainY = -1e9, surfSideY = -1e9;
+
+    for (let p = this.gStart[c]; p < this.gStart[c + 1]; p++) {
+      const item = this.gItems[p], w = item >>> 10;
+      const sg = item & 1023, a = wayNodes[wayStart[w] + sg] * 3, b = wayNodes[wayStart[w] + sg + 1] * 3;
+      const ax = nodes[a], az = nodes[a + 1], sx = nodes[b] - ax, sz = nodes[b + 1] - az, l2 = sx * sx + sz * sz || 1;
+      const t = ((x - ax) * sx + (z - az) * sz) / l2;
+      const tc = Math.max(0, Math.min(1, t));
+      const px = ax + sx * tc, pz = az + sz * tc, ex = x - px, ez = z - pz;
+      const maxHw = wayFullHw[w];
+      if (ex * ex + ez * ez > maxHw * maxHw) continue;
+      const len = Math.sqrt(l2);
+      const meta = wayMeta[w];
+      const struct = (meta & WM.struct) !== 0;
+      const endLim = struct ? 1.5 : 0.8;
+      if (t < 0 && -t * len > endLim) continue;
+      if (t > 1 && (t - 1) * len > endLim) continue;
+      const nx = -sz / len, nz = sx / len;
+      const lat = ex * nx + ez * nz;
+      const rawY = struct ? (nodes[a + 2] + (nodes[b + 2] - nodes[a + 2]) * tc) : 0;
+      const ev = this.evalWaySurface(w, px, pz, rawY, nx, nz, lat);
+      if (!ev.hit) continue;
+      if (struct) {
+        if (sCount < 8) {
+          sY[sCount] = ev.y;
+          sTun[sCount] = (meta & WM.tunnel) ? 1 : 0;
+          sMain[sCount] = ev.isMain ? 1 : 0;
+          sCount++;
+        }
+      } else if (ev.isMain) {
+        if (ev.y > surfMainY) surfMainY = ev.y;
+      } else {
+        if (ev.y > surfSideY) surfSideY = ev.y;
+      }
+    }
+
+    // 地面层渲染顶面：机动车道优先于交叉口被 occ 剔除的邻路人行道，且永不低于地形
+    const groundY = surfMainY > -1e8
+      ? Math.max(terrainY, surfMainY)
+      : (surfSideY > -1e8 ? Math.max(terrainY, surfSideY) : terrainY);
+
+    if (sCount === 0) return groundY;
+
+    // 多层高架/隧道择层：先选垂直距离 curY 最近的层，再在该层 ±0.65 m 内取最高可见面（解决合流桥面重叠）
+    let bestIdx = 0, bd = Math.abs(sY[0] - curY);
+    for (let i = 1; i < sCount; i++) {
+      const dv = Math.abs(sY[i] - curY);
+      if (dv < bd) { bd = dv; bestIdx = i; }
+    }
+    const refY = sY[bestIdx];
+    let topMain = -1e9, topAny = -1e9, isTun = sTun[bestIdx] !== 0;
+    for (let i = 0; i < sCount; i++) {
+      if (Math.abs(sY[i] - refY) > 0.65) continue;
+      if (sY[i] > topAny) { topAny = sY[i]; isTun = sTun[i] !== 0; }
+      if (sMain[i] && sY[i] > topMain) { topMain = sY[i]; isTun = sTun[i] !== 0; }
+    }
+    const d = topMain > -1e8 ? topMain : topAny;
+
+    if (isTun) {
+      if (terrainY > curY + 2.5 && d < terrainY) return d; // 隧道内：山体/地表在头顶
+      if (Math.abs(d - groundY) < 0.45 && Math.abs(d - curY) < 2.4) return Math.max(d, groundY); // 洞口平接过渡
+      if (Math.abs(d - curY) < 2.2 && Math.abs(d - curY) <= Math.abs(groundY - curY) + 0.5) return d;
+      return groundY;
+    }
+
+    // 跨海大桥兜底（如地图传送 curY=1e4 到桥面，避免落入海底）
+    if (groundY < 0.2 && d > 0.2 && curY >= d - 2.4) return d;
+    // 桥头引坡与地面道路平接处取较高渲染面，杜绝接缝下陷
+    if (Math.abs(d - groundY) < 0.45 && Math.abs(d - curY) < 2.4) return Math.max(d, groundY);
+    // 正常行驶/步行在桥面或连续匝道上（±2.4 m 连续窗口，远低于 4.5 m+ 桥下净空，绝不误吸桥下地面车辆）
+    if (Math.abs(d - curY) < 2.4 && (Math.abs(d - curY) <= Math.abs(groundY - curY) + 0.6 || d > groundY)) return d;
+    // 从高处下落到桥面上方（避免穿桥掉落到下方地面）
+    if (d <= curY + 0.5 && curY - d < 4.0 && d > groundY) return d;
+    return groundY;
   }
 
   // ---------- A* 寻路（按交通方式应用不同路网规则）
