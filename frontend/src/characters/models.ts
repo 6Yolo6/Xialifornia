@@ -372,9 +372,9 @@ export function makePerson(shirt = 0xf4a03a, pants = 0x2c3e50, skin = 0xe8b88f):
     const g = new THREE.Group(); g.position.set(x, 0.86, 0);
     g.add(cyl(0.072, 0.40, pantsMat, 0, -0.20, 0, 8));
     g.add(cyl(0.060, 0.36, pantsMat, 0, -0.56, 0, 8));
-    // Coastal sneakers with dark tread & white upper
-    g.add(box(0.13, 0.09, 0.23, shoeMat, 0, -0.80, 0.04));
-    g.add(box(0.136, 0.03, 0.24, soleMat, 0, -0.85, 0.04));
+    // Coastal sneakers with dark tread & white upper (sole bottom strictly at y = 0)
+    g.add(box(0.13, 0.09, 0.23, shoeMat, 0, -0.795, 0.04));
+    g.add(box(0.136, 0.03, 0.24, soleMat, 0, -0.845, 0.04));
     body.add(g);
     return g;
   };
@@ -777,12 +777,12 @@ export function makeVehicle(kind: VehicleKind, color?: number): THREE.Group {
     g.add(box(2.18, 0.09, 0.48, accent, 0, 1.96, -4.68));
     for (const sx of [-1.08, 1.08]) g.add(box(0.06, 0.48, 0.52, bodyMat, sx, 1.98, -4.68));
 
-    // 航空滑橇起落架 + 登机踏板
+    // 航空滑橇起落架 + 登机踏板（滑橇底面严格贴合 y = 0）
     for (const sx of [-1.14, 1.14]) {
-      g.add(cyl(0.065, 4.1, carbon, sx, 0.14, 0.42, 10, "z"));
-      g.add(box(0.22, 0.04, 1.45, chrome, sx * 0.94, 0.56, 0.65));
+      g.add(cyl(0.065, 4.1, carbon, sx, 0.065, 0.42, 10, "z"));
+      g.add(box(0.22, 0.04, 1.45, chrome, sx * 0.94, 0.54, 0.65));
       for (const sz of [-0.65, 1.25]) {
-        const strut = cyl(0.05, 1.02, carbon, sx * 0.86, 0.56, sz, 8);
+        const strut = cyl(0.05, 1.10, carbon, sx * 0.86, 0.52, sz, 8);
         strut.rotation.z = sx > 0 ? 0.30 : -0.30; g.add(strut);
       }
     }
@@ -880,10 +880,11 @@ export function makeVehicle(kind: VehicleKind, color?: number): THREE.Group {
     const dark = carbonMat();
     const chrome = chromeMat();
     const tireMat = rubberMat();
-    const r = eb ? 0.24 : 0.33, wy = eb ? 0.28 : 0.37;
+    const tube = eb ? 0.055 : 0.036;
+    const r = eb ? 0.24 : 0.33, wy = r + tube;
     const mkW = (z: number) => {
       const grp = new THREE.Group();
-      const t = new THREE.Mesh(new THREE.TorusGeometry(r, eb ? 0.055 : 0.036, 8, 18), tireMat);
+      const t = new THREE.Mesh(new THREE.TorusGeometry(r, tube, 8, 18), tireMat);
       t.rotation.y = Math.PI / 2; t.position.set(0, wy, z); grp.add(t);
       const rim = new THREE.Mesh(new THREE.TorusGeometry(r - 0.03, 0.014, 6, 16), chrome);
       rim.rotation.y = Math.PI / 2; rim.position.set(0, wy, z); grp.add(rim);
@@ -1027,7 +1028,7 @@ export function makeTrainCar(colour: number, interior: boolean): THREE.Group {
     g.add(box(W + 0.06, 0.24, L - 0.1, stripe, 0, 1.18, 0));
     g.add(box(W + 0.05, 0.10, L - 0.1, stripe, 0, 2.66, 0));
     for (const sz of [-5.2, 5.2]) g.add(box(1.55, 0.28, 3.2, stdMat(0xc5ccd4, 0.45, 0.35), 0, 3.04, sz));
-    for (const sz of [-6.0, 6.0]) g.add(box(2.3, 0.38, 2.4, dark, 0, 0.12, sz));
+    for (const sz of [-6.0, 6.0]) g.add(box(2.3, 0.38, 2.4, dark, 0, 0.19, sz));
     return bakeStaticGroup(g);
   } else {
     g.add(box(W, 0.14, L, body, 0, 2.76, 0));

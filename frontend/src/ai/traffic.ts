@@ -46,19 +46,20 @@ export class Traffic {
 
   constructor(private g: Game) {
     const W: number[] = [1, 1, 1], K = [0.07, 0.08, 0.1], G = [0.12, 0.17, 0.22];
-    const car = merged([[bx(1.8, 0.62, 4.3, 0, 0.72, 0), W], [bx(1.6, 0.52, 2.2, 0, 1.28, -0.2), G], [bx(1.84, 0.3, 0.5, 0, 0.36, 1.3), K], [bx(1.84, 0.3, 0.5, 0, 0.36, -1.3), K]]);
-    const rider = merged([[bx(0.3, 0.3, 1.5, 0, 0.45, 0), K], [bx(0.42, 0.6, 0.26, 0, 1.25, -0.1), W], [bx(0.24, 0.24, 0.24, 0, 1.72, -0.1), [1.5, 1.1, 0.9]], [bx(0.46, 0.42, 0.44, 0, 1.05, -0.62), W], [bx(0.3, 0.5, 0.2, 0, 0.75, -0.1), K]]);
+    // 车轮底面严格贴合局部 y = 0（避免浮空或埋入路面）
+    const car = merged([[bx(1.8, 0.62, 4.3, 0, 0.62, 0), W], [bx(1.6, 0.52, 2.2, 0, 1.18, -0.2), G], [bx(1.84, 0.44, 0.56, 0, 0.22, 1.3), K], [bx(1.84, 0.44, 0.56, 0, 0.22, -1.3), K]]);
+    const rider = merged([[bx(0.14, 0.42, 0.42, 0, 0.21, 0.52), K], [bx(0.14, 0.42, 0.42, 0, 0.21, -0.52), K], [bx(0.3, 0.28, 1.4, 0, 0.46, 0), K], [bx(0.42, 0.6, 0.26, 0, 1.25, -0.1), W], [bx(0.24, 0.24, 0.24, 0, 1.72, -0.1), [1.5, 1.1, 0.9]], [bx(0.46, 0.42, 0.44, 0, 1.05, -0.62), W], [bx(0.3, 0.5, 0.2, 0, 0.75, -0.1), K]]);
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
     this.carMesh = new THREE.InstancedMesh(car, mat, this.maxCars); this.riderMesh = new THREE.InstancedMesh(rider, mat, this.maxRiders);
-    const lamp = merged([[bx(0.3, 0.14, 0.08, -0.6, 0.78, 2.16), W], [bx(0.3, 0.14, 0.08, 0.6, 0.78, 2.16), W], [bx(0.3, 0.12, 0.08, -0.6, 0.8, -2.16), [1, 0.08, 0.05]], [bx(0.3, 0.12, 0.08, 0.6, 0.8, -2.16), [1, 0.08, 0.05]]]);
+    const lamp = merged([[bx(0.3, 0.14, 0.08, -0.6, 0.68, 2.16), W], [bx(0.3, 0.14, 0.08, 0.6, 0.68, 2.16), W], [bx(0.3, 0.12, 0.08, -0.6, 0.70, -2.16), [1, 0.08, 0.05]], [bx(0.3, 0.12, 0.08, 0.6, 0.70, -2.16), [1, 0.08, 0.05]]]);
     this.lampMesh = new THREE.InstancedMesh(lamp, new THREE.MeshBasicMaterial({ vertexColors: true }), this.maxCars);
-    const siren = merged([[bx(0.46, 0.15, 0.22, -0.26, 1.62, -0.15), [1, 1, 1]], [bx(0.46, 0.15, 0.22, 0.26, 1.62, -0.15), [1, 1, 1]]]);
+    const siren = merged([[bx(0.46, 0.15, 0.22, -0.26, 1.52, -0.15), [1, 1, 1]], [bx(0.46, 0.15, 0.22, 0.26, 1.52, -0.15), [1, 1, 1]]]);
     this.sirenMesh = new THREE.InstancedMesh(siren, new THREE.MeshBasicMaterial(), 16);
     for (const m of [this.carMesh, this.riderMesh, this.lampMesh, this.sirenMesh]) { m.frustumCulled = false; m.count = 0; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); g.scene.add(m); }
     // 信号灯
     this.sig = g.world.city.signals; const n = this.sig.length, pole = new THREE.InstancedMesh(merged([[bx(0.22, 6, 0.22, 0, 3, 0), [0.2, 0.22, 0.25]], [bx(0.7, 1.5, 0.7, 0, 6.4, 0), [0.1, 0.1, 0.11]]]), mat, n);
     const lm = new THREE.MeshBasicMaterial(); this.sigNS = new THREE.InstancedMesh(bx(0.4, 0.4, 0.78, 0, 6.6, 0), lm, n); this.sigEW = new THREE.InstancedMesh(bx(0.78, 0.4, 0.4, 0, 6.1, 0), lm, n);
-    this.sig.forEach((s, i) => { const y = g.world.surfaceAt(s[0] + 5, s[1] + 5, 1e4); this.m4.makeTranslation(s[0] + 5, y, s[1] + 5); pole.setMatrixAt(i, this.m4); this.sigNS.setMatrixAt(i, this.m4); this.sigEW.setMatrixAt(i, this.m4); const k = this.cellKey(s[0], s[1]); (this.sigCell.get(k) ?? this.sigCell.set(k, []).get(k)!).push(i); });
+    this.sig.forEach((s, i) => { const sx = s[0] + 5, sz = s[1] + 5, y = g.world.surfaceAt(sx, sz, g.world.heightAt(sx, sz)); this.m4.makeTranslation(sx, y, sz); pole.setMatrixAt(i, this.m4); this.sigNS.setMatrixAt(i, this.m4); this.sigEW.setMatrixAt(i, this.m4); const k = this.cellKey(s[0], s[1]); (this.sigCell.get(k) ?? this.sigCell.set(k, []).get(k)!).push(i); });
     for (const m of [pole, this.sigNS, this.sigEW]) { m.frustumCulled = false; g.scene.add(m); }
     this.setQuality(g.quality as any);
   }
@@ -100,6 +101,10 @@ export class Traffic {
     const baseOff = mode === "car" ? Math.min(3.2, w.wayWidth[ag.way] / 32 + 0.4) * (w.wayFlags[ag.way] & F.oneway ? 0 : 1) : Math.max(1.2, w.wayWidth[ag.way] / 16 - 1.1);
     const off = baseOff + (mode === "car" ? ag.laneOff : 0);
     ag.x = hit.x - ag.dz * off; ag.z = hit.z + ag.dx * off;
+    const ground = this.sampleAgentGround(ag, mode, hit.y);
+    ag.y = ground.y;
+    ag.pitch = ground.pitch;
+    if (ag.y < env.uSea.value + 0.15) return null;
     const list = mode === "car" ? this.cars : this.riders;
     const minSep = mode === "car" ? 14 : 6;
     for (const o of list) {
@@ -135,6 +140,22 @@ export class Traffic {
     a.alive = false;
     const pick = a.col === 0xb3261e || a.col === 0xe8c31a ? "sports" : a.col === 0x1d1f23 || a.col === 0x2e7d5b ? "suv" : "car";
     return { x: a.x, z: a.z, yaw: a.yaw, col: a.col, kind: pick };
+  }
+  private _groundRes = { y: 0, pitch: 0 };
+  // 按真实渲染路面/桥面/隧道顶面采样中心及前后轴高程，彻底消除坡地/道路穿模埋车
+  private sampleAgentGround(ag: Agent, mode: Mode, nodeY: number): { y: number; pitch: number } {
+    const g = this.g, w = g.world;
+    const isStruct = (w.wayFlags[ag.way] & (F.bridge | F.tunnel | F.deck)) !== 0;
+    const refY = isStruct ? nodeY : w.heightAt(ag.x, ag.z) + 0.3;
+    const yC = g.groundAt(ag.x, ag.z, refY);
+    const halfWB = mode === "car" ? 1.45 : 0.58;
+    const yF = g.groundAt(ag.x + ag.dx * halfWB, ag.z + ag.dz * halfWB, yC);
+    const yR = g.groundAt(ag.x - ag.dx * halfWB, ag.z - ag.dz * halfWB, yC);
+    const cF = Math.abs(yF - yC) > 1.8 ? yC : yF;
+    const cR = Math.abs(yR - yC) > 1.8 ? yC : yR;
+    this._groundRes.y = Math.max(yC, (cF + cR) * 0.5);
+    this._groundRes.pitch = Math.max(-0.34, Math.min(0.34, -Math.atan2(cF - cR, halfWB * 2)));
+    return this._groundRes;
   }
   private advance(ag: Agent, dt: number, mode: Mode, list: Agent[]) {
     const g = this.g, w = g.world, n = w.nodes, pp = g.player.pos;
@@ -208,19 +229,21 @@ export class Traffic {
     ag.laneOff += (targetLaneOff - ag.laneOff) * Math.min(1, dt * 3.2);
     const baseOff = mode === "car" ? Math.min(3.2, w.wayWidth[ag.way] / 32 + 0.4) * (w.wayFlags[ag.way] & F.oneway ? 0 : 1) : Math.max(1.2, w.wayWidth[ag.way] / 16 - 1.1);
     const off = baseOff + (mode === "car" ? ag.laneOff : 0);
-    ag.x = n[a3] + (n[b3] - n[a3]) * k - ag.dz * off; ag.z = n[a3 + 1] + (n[b3 + 1] - n[a3 + 1]) * k + ag.dx * off; ag.y = n[a3 + 2] + (n[b3 + 2] - n[a3 + 2]) * k;
+    ag.x = n[a3] + (n[b3] - n[a3]) * k - ag.dz * off; ag.z = n[a3 + 1] + (n[b3 + 1] - n[a3 + 1]) * k + ag.dx * off;
+    const nodeY = n[a3 + 2] + (n[b3 + 2] - n[a3 + 2]) * k;
+    const ground = this.sampleAgentGround(ag, mode, nodeY);
+    ag.y = ground.y;
     const wantYaw = Math.atan2(ag.dx, ag.dz);
     const dyaw = Math.atan2(Math.sin(wantYaw - ag.yaw), Math.cos(wantYaw - ag.yaw));
     ag.yaw += dyaw * Math.min(1, dt * 8.0);
-    const wantPitch = Math.max(-0.22, Math.min(0.22, -Math.atan2(n[b3 + 2] - n[a3 + 2], ag.len)));
-    ag.pitch += (wantPitch - ag.pitch) * Math.min(1, dt * 6.0);
+    ag.pitch += (ground.pitch - ag.pitch) * Math.min(1, dt * 8.0);
     if (Math.hypot(ag.x - pp.x, ag.z - pp.z) > 760) ag.alive = false;
   }
   private draw(mesh: THREE.InstancedMesh, list: Agent[], lamps?: THREE.InstancedMesh) {
     let i = 0, si = 0;
     const flash = Math.floor(performance.now() / 160) % 2 === 0;
     for (const ag of list) {
-      this.e.set(ag.pitch, ag.yaw, 0, "YXZ"); this.q.setFromEuler(this.e); this.p.set(ag.x, ag.y + 0.04, ag.z); this.m4.compose(this.p, this.q, this.s1);
+      this.e.set(ag.pitch, ag.yaw, 0, "YXZ"); this.q.setFromEuler(this.e); this.p.set(ag.x, ag.y + 0.01, ag.z); this.m4.compose(this.p, this.q, this.s1);
       mesh.setMatrixAt(i, this.m4); mesh.setColorAt(i, this.c.setHex(ag.col)); lamps?.setMatrixAt(i, this.m4);
       if (lamps && ag.kind > 0 && si < 16) {
         this.sirenMesh.setMatrixAt(si, this.m4);

@@ -14,7 +14,7 @@ const GLB_VEHICLES = new Set<VehicleKind>(["bicycle", "ebike", "van", "car"]);
 
 export class Vehicle {
   mesh: THREE.Group; pos = new THREE.Vector3(); yaw = 0; speed = 0; latSpeed = 0; vy = 0; steer = 0; battery = 1; odo = 0; cargo = 0;
-  spec: (typeof CONFIG.vehicles)[VehicleKind]; onRoad = true; roadCheck = 0; pitch = 0; suspPitch = 0; suspRoll = 0;
+  spec: (typeof CONFIG.vehicles)[VehicleKind]; onRoad = true; roadCheck = 0; pitch = 0; roadRoll = 0; suspPitch = 0; suspRoll = 0;
   suspHeave = 0; suspHeaveVel = 0; suspPitchVel = 0; suspRollVel = 0; slipAngle = 0; bumpPhase = 0;
   drifting = false; braking = false; blocked = ""; blockedCooldown = 0;
   shared = false; paintColor?: number; rotorSpeed = 0;
@@ -39,7 +39,29 @@ export class Vehicle {
     this.shared = !!look;
     this.refreshParts();
     if (GLB_VEHICLES.has(kind)) {
-      upgradeGroup(this.mesh, `/models/vehicles/${kind}.glb`, { paint: look?.color, hide: this.shared && kind === "ebike" ? ["DeliveryBox"] : undefined, mergeStatic: true });
+      upgradeGroup(this.mesh, `/models/vehicles/${kind}.glb`, { paint: look?.color, hide: this.shared && kind === "ebike" ? ["DeliveryBox"] : undefined, mergeStatic: true }).then((ok) => {
+        if (ok) this.normalizeLocalBottom();
+      });
+    }
+  }
+  // 归一化载具本地底部：确保异步加载的 GLB 轮胎底面严格贴合局部 y = 0
+  private normalizeLocalBottom() {
+    this.mesh.updateMatrixWorld(true);
+    const invRoot = new THREE.Matrix4().copy(this.mesh.matrixWorld).invert();
+    const rel = new THREE.Matrix4();
+    const box = new THREE.Box3();
+    const tmpBox = new THREE.Box3();
+    this.mesh.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || !m.visible || !m.geometry) return;
+      if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+      if (!m.geometry.boundingBox) return;
+      rel.multiplyMatrices(invRoot, m.matrixWorld);
+      tmpBox.copy(m.geometry.boundingBox).applyMatrix4(rel);
+      box.union(tmpBox);
+    });
+    if (!box.isEmpty() && Math.abs(box.min.y) > 0.002 && Math.abs(box.min.y) < 1.5) {
+      for (const ch of this.mesh.children) ch.position.y -= box.min.y;
     }
   }
   refreshParts() {
@@ -86,6 +108,11 @@ export class Vehicle {
     return this.kind === "suv" ? 0.45 : this.kind === "van" ? 0.40 : this.kind === "ebike" ? 0.28 : this.kind === "bicycle" ? 0.34 : 0.36;
   }
   get trackHalf() { return this.spec.width * 0.44; }
+  get wheelbaseHalf() {
+    return this.kind === "suv" || this.kind === "van" ? 1.50
+      : this.kind === "sports" || this.kind === "car" ? 1.38
+      : this.mode === "bike" ? 0.58 : 1.5;
+  }
   suspParams() {
     if (this.kind === "sports") return { kH: 92, cH: 13.5, kP: 78, cP: 11.5, kR: 88, cR: 12.5, pGain: 0.0032, rGain: 0.0017 };
     if (this.kind === "suv") return { kH: 52, cH: 9.2, kP: 46, cP: 8.4, kR: 48, cR: 8.6, pGain: 0.0046, rGain: 0.0030 };
@@ -109,10 +136,46 @@ export class Vehicles {
   private _obbOut = { nx: 0, nz: 0, pen: 0 };
   private _tmpP = { x: 0, z: 0 };
   private _tmpQ = { x: 0, z: 0 };
+  private _groundSample = { y: 0, pitch: 0, roll: 0 };
   private _impactVfxCd = 0;
   boostFactor = 0;
   constructor(private g: Game) {
     this.vfx = new VehicleVFX(g.scene);
+  }
+  // 四轮/双轮多点贴地采样（零分配）：返回精确接地高程与路面纵坡/横坡，杜绝坡顶擦底、凹坡埋头及停放水平穿模
+  private sampleVehicleGround(v: Vehicle, x: number, z: number, refY: number, yaw = v.yaw) {
+    const g = this.g;
+    const yC = g.groundAt(x, z, refY);
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    const rx = fz, rz = -fx;
+    const wb = v.wheelbaseHalf;
+    const clampRel = (y: number) => Math.abs(y - yC) > 1.8 ? yC : y;
+    if (v.mode === "car" && !v.isAir && !v.isSea) {
+      const th = v.trackHalf;
+      const yFL = clampRel(g.groundAt(x + fx * wb - rx * th, z + fz * wb - rz * th, yC));
+      const yFR = clampRel(g.groundAt(x + fx * wb + rx * th, z + fz * wb + rz * th, yC));
+      const yRL = clampRel(g.groundAt(x - fx * wb - rx * th, z - fz * wb - rz * th, yC));
+      const yRR = clampRel(g.groundAt(x - fx * wb + rx * th, z - fz * wb + rz * th, yC));
+      const frontY = (yFL + yFR) * 0.5;
+      const rearY = (yRL + yRR) * 0.5;
+      const posXY = (yFR + yRR) * 0.5;
+      const negXY = (yFL + yRL) * 0.5;
+      const avgWheelY = (yFL + yFR + yRL + yRR) * 0.25;
+      this._groundSample.y = Math.max(yC, avgWheelY);
+      this._groundSample.pitch = Math.max(-0.46, Math.min(0.46, Math.atan2(frontY - rearY, wb * 2)));
+      this._groundSample.roll = Math.max(-0.28, Math.min(0.28, Math.atan2(posXY - negXY, th * 2)));
+    } else if (v.mode === "bike") {
+      const yF = clampRel(g.groundAt(x + fx * wb, z + fz * wb, yC));
+      const yR = clampRel(g.groundAt(x - fx * wb, z - fz * wb, yC));
+      this._groundSample.y = Math.max(yC, (yF + yR) * 0.5);
+      this._groundSample.pitch = Math.max(-0.42, Math.min(0.42, Math.atan2(yF - yR, wb * 2)));
+      this._groundSample.roll = 0;
+    } else {
+      this._groundSample.y = yC;
+      this._groundSample.pitch = 0;
+      this._groundSample.roll = 0;
+    }
+    return this._groundSample;
   }
   updateVfx(dt: number) {
     this.vfx.update(dt);
@@ -152,8 +215,16 @@ export class Vehicles {
     const old = this.list.find((v) => v.kind === kind && v.owned && v !== this.current);
     if (old) this.remove(old);
     const v = new Vehicle(kind, true, color !== undefined ? { name: CONFIG.vehicles[kind].name, color } : undefined);
-    const gy = kind === "boat" ? env.uSea.value : refY !== undefined ? this.g.groundAt(x, z, refY + 1.2) : this.g.groundAt(x, z, 1e4);
-    v.pos.set(x, gy, z); v.yaw = yaw;
+    v.yaw = yaw;
+    if (kind === "boat") {
+      v.pos.set(x, env.uSea.value, z);
+    } else {
+      const baseRefY = refY !== undefined ? refY + 1.0 : this.g.world.heightAt(x, z) + 0.3;
+      const gs = this.sampleVehicleGround(v, x, z, baseRefY, yaw);
+      v.pos.set(x, gs.y, z);
+      v.pitch = gs.pitch;
+      v.roadRoll = gs.roll;
+    }
     this.g.scene.add(v.mesh); this.list.push(v); this.sync(v); return v;
   }
 
@@ -169,8 +240,15 @@ export class Vehicles {
     });
   }
   // 共享单车 / 电动车：不属于玩家，不参与“同类自有载具只保留一辆”的回收
-  addShared(kind: VehicleKind, x: number, z: number, yaw: number, name: string, color: number): Vehicle {
-    const v = new Vehicle(kind, false, { name, color }); v.pos.set(x, this.g.groundAt(x, z, 1e4), z); v.yaw = yaw; this.g.scene.add(v.mesh); this.list.push(v); this.sync(v); return v;
+  addShared(kind: VehicleKind, x: number, z: number, yaw: number, name: string, color: number, refY?: number): Vehicle {
+    const v = new Vehicle(kind, false, { name, color });
+    v.yaw = yaw;
+    const baseRefY = refY !== undefined ? refY + 0.5 : this.g.world.heightAt(x, z) + 0.3;
+    const gs = this.sampleVehicleGround(v, x, z, baseRefY, yaw);
+    v.pos.set(x, gs.y, z);
+    v.pitch = gs.pitch;
+    v.roadRoll = gs.roll;
+    this.g.scene.add(v.mesh); this.list.push(v); this.sync(v); return v;
   }
   // 在玩家附近、符合该载具路权的道路上生成
   summon(kind: VehicleKind, color?: number): Vehicle | null {
@@ -202,8 +280,7 @@ export class Vehicles {
     if (g.world.districtAt(p.x, p.z) === "gulangyu") { store.toast(mode === "car" ? "鼓浪屿禁止机动车上岛，请步行游览。" : "鼓浪屿全岛步行：自行车与电动车同样不能上岛。", "warn"); return null; }
     const hit = g.world.snapRoad(p.x, p.z, mode, 400, (w) => !(g.world.wayFlags[w] & (F.tunnel | F.steps)) && (mode !== "car" || g.world.wayClass[w] <= 6));
     if (!hit) { store.toast("附近没有该载具可用的道路。", "warn"); return null; }
-    const v = this.spawn(kind, hit.x + hit.dz * 1.2, hit.z - hit.dx * 1.2, Math.atan2(hit.dx, hit.dz), color);
-    v.pos.y = g.groundAt(v.pos.x, v.pos.z, hit.y + 1); this.sync(v);
+    const v = this.spawn(kind, hit.x + hit.dz * 1.2, hit.z - hit.dx * 1.2, Math.atan2(hit.dx, hit.dz), color, hit.y);
     store.toast(`${v.spec.name}已停在 ${Math.round(hit.dist)} m 外的${g.world.wayLabel(hit.way)}旁，走近按 E 上车。`, "info");
     return v;
   }
@@ -294,7 +371,7 @@ export class Vehicles {
           const a = (k / 12) * Math.PI * 2;
           const tx = v.pos.x + Math.cos(a) * r, tz = v.pos.z + Math.sin(a) * r;
           const h = this.g.world.heightAt(tx, tz);
-          if (h > sea + 0.25 && h < sea + 5) { lx = tx; lz = tz; ly = h + 0.05; found = true; break; }
+          if (h > sea + 0.25 && h < sea + 5) { lx = tx; lz = tz; ly = Math.max(h + 0.05, this.g.groundAt(tx, tz, h + 0.3)); found = true; break; }
         }
         if (found) break;
       }
@@ -314,14 +391,19 @@ export class Vehicles {
     if (road) {
       const roadYaw = Math.atan2(road.dx, road.dz);
       v.yaw = world.wayFlags[road.way] & F.oneway || Math.cos(v.yaw - roadYaw) >= 0 ? roadYaw : roadYaw + Math.PI;
-      v.pos.set(road.x, this.g.groundAt(road.x, road.z, road.y + 1.2), road.z);
+      const gs = this.sampleVehicleGround(v, road.x, road.z, road.y + 1.0, v.yaw);
+      v.pos.set(road.x, gs.y, road.z);
+      v.pitch = gs.pitch;
+      v.roadRoll = gs.roll;
     } else {
-      v.pos.set(v.airStartX, this.g.groundAt(v.airStartX, v.airStartZ, v.airStartY), v.airStartZ);
+      const gs = this.sampleVehicleGround(v, v.airStartX, v.airStartZ, v.airStartY, v.yaw);
+      v.pos.set(v.airStartX, gs.y, v.airStartZ);
+      v.pitch = gs.pitch;
+      v.roadRoll = gs.roll;
     }
     v.speed = 0;
     v.latSpeed = 0;
     v.vy = 0;
-    v.pitch = 0;
     v.suspPitch = 0;
     v.suspRoll = 0;
     v.suspHeave = 0;
@@ -439,9 +521,14 @@ export class Vehicles {
   }
 
   sync(v: Vehicle) {
-    const heave = v.mode === "car" && !v.isAir && !v.isSea ? Math.max(-0.22, Math.min(0.14, v.suspHeave)) : 0;
-    v.mesh.position.set(v.pos.x, v.pos.y + heave, v.pos.z);
-    v.mesh.rotation.set(-v.pitch + v.suspPitch, v.yaw, v.suspRoll, "YXZ");
+    // 悬架垂向起伏禁止负值下沉（避免轮胎/底盘压入路面），并对动态俯仰/侧倾做微幅抬升补偿
+    const isCar = v.mode === "car" && !v.isAir && !v.isSea;
+    const heave = isCar ? Math.max(0, Math.min(0.14, v.suspHeave)) : 0;
+    const tiltLift = isCar && !v.airborne
+      ? Math.min(0.10, v.wheelbaseHalf * Math.abs(Math.sin(v.suspPitch)) * 0.65 + v.trackHalf * Math.abs(Math.sin(v.suspRoll)) * 0.65)
+      : 0;
+    v.mesh.position.set(v.pos.x, v.pos.y + heave + tiltLift, v.pos.z);
+    v.mesh.rotation.set(-v.pitch + v.suspPitch, v.yaw, v.roadRoll + v.suspRoll, "YXZ");
     v.refreshParts();
     if (v.brakeLightMats.length) {
       const hex = v.braking ? 0xff2626 : (v.kind === "sports" ? 0x8a1018 : 0x5c0c0c);
@@ -580,7 +667,8 @@ export class Vehicles {
         nq.z = o.pos.z - nz * pen * 0.78;
         g.world.collide(nq, oHW + 0.1, o.pos.y);
         o.pos.x = nq.x; o.pos.z = nq.z;
-        o.pos.y = g.groundAt(o.pos.x, o.pos.z, o.pos.y + 0.6);
+        const ogs = this.sampleVehicleGround(o, o.pos.x, o.pos.z, o.pos.y + 0.6, o.yaw);
+        o.pos.y = ogs.y; o.pitch = ogs.pitch; o.roadRoll = ogs.roll;
         this.sync(o);
         this.applyImpactImpulse(v, nx, nz, 0, 0, 0.05, 0.12);
       } else {
@@ -731,10 +819,13 @@ export class Vehicles {
           const onRoad = this.recoverAirborneCar(v, true);
           store.toast(onRoad ? "飞跃落入海域！车辆已回到附近路面。" : "附近没有可行驶道路，车辆已返回起跳点。", "warn", 3.5);
         } else {
-          v.pos.y = landY;
-          v.suspHeaveVel -= Math.min(5.2, impactVy * 0.34);
-          v.suspPitchVel += Math.min(2.1, impactVy * 0.14);
-          if (impactVy > 4.5) this.vfx.emitLandingBurst(v.pos.x, landY, v.pos.z, impactVy);
+          const lgs = this.sampleVehicleGround(v, v.pos.x, v.pos.z, landY + 0.5, v.yaw);
+          v.pos.y = lgs.y;
+          v.pitch = lgs.pitch;
+          v.roadRoll = lgs.roll;
+          v.suspHeaveVel -= Math.min(2.6, impactVy * 0.18);
+          v.suspPitchVel += Math.min(1.4, impactVy * 0.10);
+          if (impactVy > 4.5) this.vfx.emitLandingBurst(v.pos.x, lgs.y, v.pos.z, impactVy);
           if (dist >= 18) {
             const handled = g.sys.gta?.onStuntLanding?.(rampId, dist, airT, v);
             if (!handled) {
@@ -850,19 +941,20 @@ export class Vehicles {
       // 二阶弹簧阻尼悬架（纵倾 / 侧倾 / 垂向起伏 + 越野颠簸激励）
       const sp = v.suspParams();
       const accelG = (v.speed - prevSpeed) / Math.max(dt, 0.005);
-      const targetPitch = Math.max(-0.085, Math.min(0.085, -accelG * sp.pGain));
-      const targetRoll = Math.max(-0.105, Math.min(0.105, (yawRate * Math.min(absSpd, 38) - v.latSpeed * 0.35) * sp.rGain));
+      const targetPitch = Math.max(-0.055, Math.min(0.055, -accelG * sp.pGain));
+      const targetRoll = Math.max(-0.072, Math.min(0.072, (yawRate * Math.min(absSpd, 38) - v.latSpeed * 0.35) * sp.rGain));
       let targetHeave = 0;
       if (!v.onRoad && !isUrbanPaved && absSpd > 3) {
         v.bumpPhase += absSpd * dt * 1.65;
-        targetHeave = Math.sin(v.bumpPhase) * Math.cos(v.bumpPhase * 0.43) * Math.min(0.045, absSpd * 0.0022);
+        targetHeave = Math.max(0, Math.sin(v.bumpPhase) * Math.cos(v.bumpPhase * 0.43)) * Math.min(0.045, absSpd * 0.0022);
       }
       v.suspHeaveVel += ((targetHeave - v.suspHeave) * sp.kH - v.suspHeaveVel * sp.cH) * suspDt;
-      v.suspHeave = Math.max(-0.22, Math.min(0.14, v.suspHeave + v.suspHeaveVel * suspDt));
+      v.suspHeave = Math.max(0, Math.min(0.14, v.suspHeave + v.suspHeaveVel * suspDt));
+      if (v.suspHeave <= 0 && v.suspHeaveVel < 0) v.suspHeaveVel = 0;
       v.suspPitchVel += ((targetPitch - v.suspPitch) * sp.kP - v.suspPitchVel * sp.cP) * suspDt;
-      v.suspPitch = Math.max(-0.14, Math.min(0.14, v.suspPitch + v.suspPitchVel * suspDt));
+      v.suspPitch = Math.max(-0.065, Math.min(0.065, v.suspPitch + v.suspPitchVel * suspDt));
       v.suspRollVel += ((targetRoll - v.suspRoll) * sp.kR - v.suspRollVel * sp.cR) * suspDt;
-      v.suspRoll = Math.max(-0.15, Math.min(0.15, v.suspRoll + v.suspRollVel * suspDt));
+      v.suspRoll = Math.max(-0.08, Math.min(0.08, v.suspRoll + v.suspRollVel * suspDt));
     } else {
       // 自行车 / 电动车：顺滑压弯倾角与刹车点头
       v.latSpeed = 0; v.drifting = false; v.slipAngle = 0; v.suspHeave = 0; v.suspHeaveVel = 0;
@@ -936,7 +1028,8 @@ export class Vehicles {
       }
       const rampHit = canNitro && v.rampCooldown <= 0 ? g.sys.gta?.sampleStuntRamp?.(p.x, p.z, curY, v.yaw, v.speed) : null;
       if (rampHit) hitRamp = true;
-      const gyBase = g.groundAt(p.x, p.z, curY);
+      const gs = this.sampleVehicleGround(v, p.x, p.z, curY);
+      const gyBase = gs.y;
       const gy = rampHit ? Math.max(gyBase, rampHit.y) : gyBase;
       const dh = gy - curY;
 
@@ -968,11 +1061,15 @@ export class Vehicles {
       const stepD = Math.hypot(p.x - curX, p.z - curZ);
       moved += stepD;
       if (v.mode === "car" && !rampHit && Math.abs(dh) > 0.16 && stepD > 0.05) {
-        // 路缘石/桥面伸缩缝微冲击激励悬架
-        v.suspHeaveVel -= Math.max(-2.2, Math.min(2.2, dh * 2.4));
+        // 路缘石/桥面伸缩缝微冲击激励悬架（向上弹起而非压入路面）
+        v.suspHeaveVel += Math.min(1.4, Math.abs(dh) * 1.8);
       }
-      const targetSlope = Math.atan2(gy - curY, Math.max(stepD, 0.08)) * Math.sign(v.speed || 1);
-      v.pitch += (Math.max(-0.48, Math.min(0.48, targetSlope)) - v.pitch) * Math.min(1, (dt / subSteps) * (rampHit ? 12 : 7));
+      const targetSlope = rampHit
+        ? Math.atan2(gy - curY, Math.max(stepD, 0.08)) * Math.sign(v.speed || 1)
+        : gs.pitch;
+      const blendRate = (dt / subSteps) * (rampHit ? 12 : 9);
+      v.pitch += (Math.max(-0.48, Math.min(0.48, targetSlope)) - v.pitch) * Math.min(1, blendRate);
+      v.roadRoll += ((rampHit ? 0 : gs.roll) - v.roadRoll) * Math.min(1, blendRate);
       curX = p.x; curY = gy; curZ = p.z;
       if (rampHit?.launch) {
         v.pos.set(curX, curY, curZ);
