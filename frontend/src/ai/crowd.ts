@@ -45,7 +45,15 @@ export class Crowd {
       const m = new THREE.InstancedMesh(personInstancedGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.08 }), this.maxPerPool);
       m.frustumCulled = false; m.count = 0; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       g.scene.add(m);
-      upgradeInstanced(m, ARCHETYPE_URL[arch]);
+      upgradeInstanced(m, ARCHETYPE_URL[arch]).then((ok) => {
+        if (!ok) return;
+        m.geometry.computeBoundingBox();
+        const bb = m.geometry.boundingBox;
+        if (bb && Math.abs(bb.min.y) > 0.002 && Math.abs(bb.min.y) < 1.5) {
+          m.geometry.translate(0, -bb.min.y, 0);
+          m.geometry.computeBoundingBox();
+        }
+      });
       pools[arch] = m;
     }
     this.meshes = pools;
@@ -110,8 +118,10 @@ export class Crowd {
         if (this.isWater(sx, sz)) return null;
       }
     }
+    const sy = g.groundAt(sx, sz, Math.max(hit.y, w.heightAt(sx, sz)) + 0.3);
+    if (sy < env.uSea.value + 0.15) return null;
     const baseV = kind === "jogger" ? 2.9 + Math.random() : kind === "commuter" ? 1.55 + Math.random() * 0.3 : 0.85 + Math.random() * 0.5;
-    return { a, b, way: hit.way, t: (rev ? 1 - hit.t : hit.t) * len, len, v: baseV, baseV, x: sx, y: hit.y, z: sz, dx: ux, dz: uz, yaw: Math.atan2(ux, uz), side, avoidOff: 0, col: TINTS[(Math.random() * TINTS.length) | 0], kind, ph: Math.random() * 6, alive: true, fleeT: 0 };
+    return { a, b, way: hit.way, t: (rev ? 1 - hit.t : hit.t) * len, len, v: baseV, baseV, x: sx, y: sy, z: sz, dx: ux, dz: uz, yaw: Math.atan2(ux, uz), side, avoidOff: 0, col: TINTS[(Math.random() * TINTS.length) | 0], kind, ph: Math.random() * 6, alive: true, fleeT: 0 };
   }
   update(dt: number) {
     const g = this.g, w = g.world, n = w.nodes, pp = g.player.pos, want = g.started ? Math.min(this.max - 120, Math.round(this.target * this.density())) : 0;
@@ -169,7 +179,7 @@ export class Crowd {
       const a3 = a.a * 3, b3 = a.b * 3, k = a.t / a.len;
       const cx = n[a3] + (n[b3] - n[a3]) * k, cz = n[a3 + 1] + (n[b3 + 1] - n[a3 + 1]) * k;
       const latOff = a.side + a.avoidOff;
-      a.x = cx - a.dz * latOff; a.z = cz + a.dx * latOff; a.y = n[a3 + 2] + (n[b3 + 2] - n[a3 + 2]) * k;
+      a.x = cx - a.dz * latOff; a.z = cz + a.dx * latOff;
       if (this.isWater(a.x, a.z)) {
         a.avoidOff = 0;
         const fx = cx + a.dz * a.side, fz = cz - a.dx * a.side;
@@ -177,6 +187,8 @@ export class Crowd {
         else if (!this.isWater(cx, cz)) { a.side = 0; a.x = cx; a.z = cz; }
         else { a.alive = false; continue; }
       }
+      const nodeY = n[a3 + 2] + (n[b3 + 2] - n[a3 + 2]) * k;
+      a.y = g.groundAt(a.x, a.z, Math.max(nodeY, w.heightAt(a.x, a.z)) + 0.3);
       if (a.y < env.uSea.value + 0.1 || Math.hypot(a.x - pp.x, a.z - pp.z) > 300) { a.alive = false; continue; }
       const wantYaw = Math.atan2(a.dx, a.dz);
       const dyaw = Math.atan2(Math.sin(wantYaw - a.yaw), Math.cos(wantYaw - a.yaw));
@@ -196,7 +208,7 @@ export class Crowd {
         if (z.y !== undefined) y = z.y;
         else {
           if (this.isWater(x, zz)) continue;
-          y = w.heightAt(x, zz);
+          y = g.groundAt(x, zz, w.heightAt(x, zz) + 0.3);
         }
         put(z.kind, x, y, zz, q[2] + Math.sin(tm * 0.2 + k) * 0.6, 0, 0, TINTS[k % TINTS.length], k);
       }

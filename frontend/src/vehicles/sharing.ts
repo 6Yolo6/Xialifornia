@@ -26,8 +26,16 @@ export class Sharing {
     const S = CONFIG.sharing, cap = 28, mk = (key: string, geo: THREE.BufferGeometry, mat: THREE.Material, n: number) => { const m = new THREE.InstancedMesh(geo, mat, cap * n); m.count = 0; m.frustumCulled = false; this.inst[key] = m; this.root.add(m); };
     mk("bicycle", mergeGroup(makeVehicle("bicycle", S.bicycle.color)), MAT.solid(), S.bikesPerDock);
     mk("ebike", mergeGroup(makeVehicle("ebike", S.ebike.color)), MAT.solid(), S.ebikesPerDock);
-    upgradeInstanced(this.inst.bicycle, "/models/vehicles/bicycle.glb", { paint: S.bicycle.color });
-    upgradeInstanced(this.inst.ebike, "/models/vehicles/ebike.glb", { paint: S.ebike.color, hide: ["DeliveryBox"] });
+    const normalizeInstBottom = (m: THREE.InstancedMesh) => {
+      m.geometry.computeBoundingBox();
+      const bb = m.geometry.boundingBox;
+      if (bb && Math.abs(bb.min.y) > 0.002 && Math.abs(bb.min.y) < 1.5) {
+        m.geometry.translate(0, -bb.min.y, 0);
+        m.geometry.computeBoundingBox();
+      }
+    };
+    upgradeInstanced(this.inst.bicycle, "/models/vehicles/bicycle.glb", { paint: S.bicycle.color }).then((ok) => { if (ok) normalizeInstBottom(this.inst.bicycle); });
+    upgradeInstanced(this.inst.ebike, "/models/vehicles/ebike.glb", { paint: S.ebike.color, hide: ["DeliveryBox"] }).then((ok) => { if (ok) normalizeInstBottom(this.inst.ebike); });
     const B = new Batch(); B.box(0xe9edf1, 7.6, 0.04, 0.12, 0, 0.03, -1.15).box(0xe9edf1, 7.6, 0.04, 0.12, 0, 0.03, 1.15).box(0xe9edf1, 0.12, 0.04, 2.3, -3.8, 0.03, 0).box(0xe9edf1, 0.12, 0.04, 2.3, 3.8, 0.03, 0).box(0x2a3644, 0.1, 2.6, 0.1, -4.1, 1.3, 0).box(0x10b89a, 0.16, 0.9, 1.5, -4.1, 2.45, 0);
     mk("pad", B.geometry(), MAT.solid(), 1);
     const sign = label("共享单车 · 电动车", 1.44, 0.84, { bg: "#10b89a", sub: "扫码用车 SHARED BIKES" }); (sign.material as THREE.Material).side = THREE.DoubleSide;
@@ -56,7 +64,8 @@ export class Sharing {
         let clear = true; for (const lim of [6, 9]) { const o = w.nearestRoad(x, z, null, 14, (way) => w.wayClass[way] <= lim && (lim === 9 ? w.wayClass[way] > 6 : true)); if (o && o.dist < w.wayWidth[o.way] / 16 + (lim === 6 ? 1.2 : 0.6)) clear = false; } if (!clear) continue;
         const p = { x, z }; if (w.collide(p, 4.2)) continue;
         const k = Math.floor(x / S.dockSpacing) * 100003 + Math.floor(z / S.dockSpacing); (taken.get(k) ?? taken.set(k, []).get(k)!).push([x, z]);
-        const dock: Dock = { id: this.docks.length, name: c.name, x, y: w.heightAt(x, z), z, yaw: Math.atan2(hit.dx, hit.dz), face: Math.atan2(hit.dx, hit.dz) - (side * Math.PI) / 2, src: `${c.src} · 吸附到${w.wayLabel(hit.way) || "道路"}旁`, district: d };
+        const h0 = w.heightAt(x, z);
+        const dock: Dock = { id: this.docks.length, name: c.name, x, y: g.groundAt(x, z, h0 + 0.3), z, yaw: Math.atan2(hit.dx, hit.dz), face: Math.atan2(hit.dx, hit.dz) - (side * Math.PI) / 2, src: `${c.src} · 吸附到${w.wayLabel(hit.way) || "道路"}旁`, district: d };
         this.docks.push(dock); const gk = Math.floor(x / CELL) * 100003 + Math.floor(z / CELL); (this.grid.get(gk) ?? this.grid.set(gk, []).get(gk)!).push(dock);
         break;
       }
@@ -90,7 +99,7 @@ export class Sharing {
     const [sx, sz] = this.spot(d, kind);
     const sp = { x: sx, z: sz };
     g.world.collide(sp, 0.55);
-    const v = g.vehicles.addShared(kind, sp.x, sp.z, d.face, P.name, P.color);
+    const v = g.vehicles.addShared(kind, sp.x, sp.z, d.face, P.name, P.color, d.y);
     if (kind === "ebike") v.battery = 0.55 + Math.random() * 0.45;
     this.rental = { kind, v, sec: 0, odo0: v.odo, from: d.name, startHour: g.weather.hour };
     g.vehicles.enter(v);
@@ -123,8 +132,19 @@ export class Sharing {
     const I = this.inst; let nb = 0, ne = 0, n = 0;
     const put = (m: THREE.InstancedMesh, i: number, x: number, y: number, z: number, yaw: number, lean = 0) => { this.q.setFromAxisAngle(this.up, yaw); if (lean) { this.leanQ.setFromAxisAngle(this.zAxis, lean); this.q.multiply(this.leanQ); } this.m4.compose(this.v3.set(x, y, z), this.q, this.one); m.setMatrixAt(i, this.m4); };
     for (const d of this.near) {
-      for (let i = 0; i < S.bikesPerDock + S.ebikesPerDock; i++) { const [x, z] = this.slot(d, i), eb = i >= S.bikesPerDock; put(eb ? I.ebike : I.bicycle, eb ? ne++ : nb++, x, d.y + 0.02, z, d.face, 0.14); }
-      put(I.pad, n, d.x, d.y, d.z, d.yaw + Math.PI / 2); const s = Math.sin(d.yaw), c = Math.cos(d.yaw); put(I.sign, n, d.x + s * 4.19, d.y + 2.45, d.z + c * 4.19, d.yaw); n++;
+      d.y = g.groundAt(d.x, d.z, d.y + 0.3);
+      for (let i = 0; i < S.bikesPerDock + S.ebikesPerDock; i++) {
+        const [x, z] = this.slot(d, i), eb = i >= S.bikesPerDock;
+        const sy = g.groundAt(x, z, d.y + 0.5);
+        put(eb ? I.ebike : I.bicycle, eb ? ne++ : nb++, x, sy + 0.01, z, d.face, 0.14);
+      }
+      const s = Math.sin(d.yaw), c = Math.cos(d.yaw);
+      const yFwd = g.groundAt(d.x + s * 3.6, d.z + c * 3.6, d.y + 0.5);
+      const yBack = g.groundAt(d.x - s * 3.6, d.z - c * 3.6, d.y + 0.5);
+      const padY = Math.max(d.y, (yFwd + yBack) * 0.5);
+      const padTilt = Math.max(-0.22, Math.min(0.22, -Math.atan2(yFwd - yBack, 7.2)));
+      put(I.pad, n, d.x, padY, d.z, d.yaw + Math.PI / 2, padTilt);
+      put(I.sign, n, d.x + s * 4.19, padY + 2.45 + 4.1 * Math.sin(-padTilt), d.z + c * 4.19, d.yaw); n++;
     }
     I.bicycle.count = nb; I.ebike.count = ne; I.pad.count = I.sign.count = n; for (const k in I) I[k].instanceMatrix.needsUpdate = true;
     g.removeInteract("share:");
