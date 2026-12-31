@@ -11,9 +11,11 @@ Outputs:
   frontend/public/models/npcs/manifest.json
 
 All NPCs stand ~1.74 m tall with feet grounded at z = 0, facing Blender -Y (= Three.js +Z forward),
-optimized for GPU InstancedMesh rendering (~600-900 tris each) with distinct multi-part silhouettes.
+optimized for GPU InstancedMesh rendering with distinct multi-part silhouettes.
 """
 
+import bpy
+import numpy as np
 import json
 import math
 import os
@@ -44,84 +46,161 @@ def _oval(rx, ry, z, n=10, y_off=0.0):
     return [(rx * math.cos(2 * math.pi * k / n), y_off + ry * math.sin(2 * math.pi * k / n), z) for k in range(n)]
 
 
+def _portrait(root, hair, width):
+    """Reduce the packed commuter mesh and bake its albedo into vertex colours for instancing."""
+    with bpy.data.libraries.load(os.path.join(SCRIPT_DIR, "commuter.blend")) as (_, target):
+        target.objects = ["Face", "Iris"]
+    for obj in target.objects:
+        bpy.context.collection.objects.link(obj)
+        obj.parent = root
+        obj.scale.x = width
+        if obj.name == "Face":
+            face = obj
+            bpy.context.view_layer.objects.active = obj
+            # Keep the openings around eyes and lips when simplifying the cheeks and neck.
+            features = obj.vertex_groups.new(name="Expression")
+            features.add([v.index for v in obj.data.vertices if v.co.y < -.075 and
+                          (1.58 < v.co.z < 1.612 or 1.504 < v.co.z < 1.526)], .12, "REPLACE")
+            reduce = obj.modifiers.new("Street distance", "DECIMATE")
+            reduce.ratio = .116
+            reduce.vertex_group = features.name
+            reduce.invert_vertex_group = True
+            reduce.vertex_group_factor = .6
+            bpy.ops.object.modifier_apply(modifier=reduce.name)
+        mesh = obj.data
+        image = next(n.image for n in mesh.materials[0].node_tree.nodes if n.type == "TEX_IMAGE")
+        w, h = image.size
+        pixels = np.empty(w*h*4, dtype=np.float32)
+        image.pixels.foreach_get(pixels)
+        pixels = pixels.reshape(h,w,4)
+        colors = mesh.color_attributes.new(name="Tint", type="BYTE_COLOR", domain="CORNER")
+        for i, loop in enumerate(mesh.uv_layers.active.data):
+            u,v = loop.uv
+            rgb = pixels[int(v*h) % h, int(u*w) % w, :3]
+            # The packed byte images expose sRGB values. GLTF exports COLOR_0 in linear space.
+            colors.data[i].color_srgb = (*rgb, 1)
+        mesh.uv_layers.remove(mesh.uv_layers.active)
+        material = make_mat("Portrait", 0xffffff, roughness=.68)
+        tree = material.node_tree
+        if not tree.nodes.get("Tint"):
+            tint = tree.nodes.new("ShaderNodeVertexColor")
+            tint.name = tint.layer_name = "Tint"
+            tree.links.new(tint.outputs["Color"], tree.nodes["Principled BSDF"].inputs["Base Color"])
+        mesh.materials[0] = material
+
+    # A closed crown fits the simplified skull even without alpha-mapped hair cards.
+    rings = []
+    for z, rx, ry, drop, sweep in [(1.648,.084,.105,.131,0), (1.670,.087,.111,.089,.003),
+                                    (1.705,.078,.098,.045,.008), (1.73,.054,.068,.015,.013),
+                                    (1.739,.02,.025,0,.017)]:
+        ring = []
+        for i in range(20):
+            a = math.tau * i / 20
+            front = max(0, -math.sin(a))
+            temple = abs(math.cos(a))**6
+            sideburn = .036 * temple * drop / .131
+            hairline = z - drop * max(0, math.sin(a)) - sideburn
+            hairline += front * (.006 * math.cos(3*a) - .004 * math.cos(5*a))
+            ring.append((width * (rx * math.cos(a) - sweep), .007 + ry * math.sin(a), hairline))
+        rings.append(ring)
+    rings.insert(0, [(x*.77, y*.77, z+.009) for x,y,z in rings[0]])
+    add_loft("Hair", rings, mat=hair, parent=root, uv=None)
+
+    for side in (-1, 1):
+        brow = []
+        for x, z in [(.013, 1.613), (.027, 1.616), (.041, 1.618), (.055, 1.614)]:
+            hit, point, _, _ = face.ray_cast((side*x, -.22, z), (0, 1, 0))
+            if hit:
+                brow.append((width * point.x, point.y - .001, z))
+        if len(brow) > 1:
+            add_tube("Brow", brow, .0028, segments=5, mat=hair, parent=root)
+
+
+
 def _build_base_human(name, skin_hex, hair_hex, top_hex, pants_hex, shoe_hex, shorts=False, stride=0.14):
-    """Build a crisp stylized ~1.74 m human base mesh facing Blender -Y (Three.js +Z)."""
     reset_scene()
-    skin = make_mat(f"{name}_skin", skin_hex, roughness=0.58)
-    hair = make_mat(f"{name}_hair", hair_hex, roughness=0.65)
-    top = make_mat(f"{name}_top", top_hex, roughness=0.62)
-    pants = make_mat(f"{name}_pants", pants_hex, roughness=0.70)
-    shoe = make_mat(f"{name}_shoe", shoe_hex, roughness=0.45)
-    belt = make_mat(f"{name}_belt", 0x1e2228, roughness=0.50)
-
+    skin = make_mat(f"{name}_skin", skin_hex, roughness=.58)
+    hair = make_mat(f"{name}_hair", hair_hex, roughness=.65)
+    top = make_mat(f"{name}_top", top_hex, roughness=.62)
+    pants = make_mat(f"{name}_pants", pants_hex, roughness=.70)
+    shoe = make_mat(f"{name}_shoe", shoe_hex, roughness=.45)
+    sole = make_mat("Sole", 0x26262a, roughness=.86)
     root = make_empty(name)
+    _portrait(root, hair, .93 + stride*.7)
 
-    # Torso loft (z = 0.84..1.42)
-    torso_rings = [
-        _oval(0.155, 0.100, 0.84),
-        _oval(0.165, 0.108, 1.04),
-        _oval(0.195, 0.118, 1.32),
-        _oval(0.115, 0.085, 1.44),
-    ]
-    add_loft("Torso", torso_rings, mat=top, smooth=True, parent=root, uv=None)
-    add_cyl("Belt", 0.162, 0.05, segments=12, loc=(0.0, 0.0, 0.86), mat=belt, parent=root, uv=None)
-    add_box("Pelvis", (0.30, 0.19, 0.13), loc=(0.0, 0.0, 0.80), mat=pants, parent=root, uv=None)
+    def garment(label, sections, mat, x=0, segments=8):
+        rings = [_oval(w,d,z,segments,y) for z,w,d,y in sections]
+        return add_loft(label, rings, mat=mat, loc=(x,0,0), parent=root, uv=None)
 
-    # Neck & head (z = 1.44..1.72)
-    add_cyl("Neck", 0.054, 0.10, segments=10, loc=(0.0, 0.0, 1.47), mat=skin, parent=root, uv=None)
-    add_sphere("Head", 0.122, u_segs=14, v_segs=10, loc=(0.0, -0.005, 1.595), scale=(0.94, 1.02, 1.08), mat=skin, parent=root, uv=None)
-    add_sphere("Hair", 0.125, u_segs=12, v_segs=8, loc=(0.0, 0.018, 1.620), scale=(0.98, 0.96, 0.95), mat=hair, parent=root, uv=None)
+    garment("Jacket", [(.813,.18,.123,.007),(.87,.181,.127,.008),(.94,.168,.109,.008),
+            (1.005,.171,.114,.005),(1.04,.161,.109,0),(1.26,.193,.127,-.004),
+            (1.352,.212,.107,0),(1.407,.178,.091,0),(1.45,.079,.082,.008)], top, segments=12)
+    garment("Collar", [(1.402,.093,.091,0),(1.467,.074,.071,.007)], top, segments=10)
+    garment("Waist", [(.75,.143,.101,0),(.79,.165,.126,.016),(.88,.16,.113,0)], pants)
+    for side in (-1, 1):
+        swing = -side * stride
+        arm_x = .197*side
+        sleeve = [(1.095,.053,.058,swing*.45),(1.161,.062,.074,swing*.38),
+                  (1.325,.065,.077,0),(1.377,.052,.062,0),(1.397,.023,.031,0)]
+        wrist = [(.884,.039,.046,swing-.038),(.99,.047,.055,swing*.60),
+                 (1.065,.051,.06,swing*.51),(1.125,.049,.055,swing*.43)]
+        garment("Sleeve", sleeve, top, arm_x)
+        garment("Forearm", wrist, skin if shorts else top, arm_x)
+        garment("Hand", [(.774,.017,.026,swing-.057),(.826,.029,.045,swing-.045),
+                (.86,.026,.047,swing-.038),(.896,.024,.029,swing-.037)], skin, arm_x, 6)
 
-    # Arms in subtle natural walking pose
-    for sx, swing in ((-1, stride), (1, -stride)):
-        sh = (sx * 0.225, 0.0, 1.35)
-        el = (sx * 0.245, swing * 0.45, 1.08)
-        ha = (sx * 0.235, swing * 0.95 - 0.03, 0.84)
-        add_tube(f"UpperArm_{sx}", [sh, el], 0.052, segments=8, mat=top, parent=root)
-        add_tube(f"ForeArm_{sx}", [el, ha], 0.044, segments=8, mat=skin if shorts else top, parent=root)
-        add_sphere(f"Hand_{sx}", 0.044, u_segs=8, v_segs=6, loc=ha, mat=skin, parent=root, uv=None)
-
-    # Legs in natural walking stride (grounded at z = 0)
-    for sx, swing in ((-1, -stride), (1, stride)):
-        hip = (sx * 0.102, 0.0, 0.78)
-        knee = (sx * 0.102, swing * 0.55, 0.44)
-        ankle = (sx * 0.102, swing * 0.95, 0.09)
-        add_tube(f"Thigh_{sx}", [hip, knee], 0.072, segments=8, mat=pants, parent=root)
-        add_tube(f"Shin_{sx}", [knee, ankle], 0.056, segments=8, mat=skin if shorts else pants, parent=root)
-        add_box(f"Shoe_{sx}", (0.105, 0.24, 0.095), loc=(sx * 0.102, ankle[1] - 0.04, 0.048), mat=shoe, parent=root, uv=None)
-
-    return root, {"skin": skin, "hair": hair, "top": top, "pants": pants, "shoe": shoe}
+        leg_x = .089*side
+        ankle = -swing
+        knee = ankle*.54-.029
+        garment("Thigh", [(.45,.066,.075,knee),(.52,.071,.083,knee),
+                (.698,.081,.098,ankle*.2),(.815,.082,.108,.008)], pants, leg_x)
+        garment("Calf", [(.07,.043,.049,ankle),(.136,.046,.052,ankle),
+                (.294,.058,.071,ankle*.8),(.41,.055,.055,knee),(.485,.062,.064,knee)],
+                skin if shorts else pants, leg_x)
+        garment("Sole", [(0,.05,.126,ankle-.045),(.026,.057,.133,ankle-.045)], sole, leg_x, 10)
+        garment("Shoe", [(.023,.057,.132,ankle-.045),(.06,.055,.126,ankle-.047),
+                (.091,.052,.084,ankle-.007),(.117,.044,.057,ankle+.003)], shoe, leg_x, 10)
+    return root
 
 
 def build_npc_casual():
     """滨海游客 / 休闲行人：宽檐草帽、墨镜、珊瑚橙夏威夷衬衫、卡其短裤与斜挎帆布包"""
-    root, _ = _build_base_human(
+    root = _build_base_human(
         "NpcCasual",
         skin_hex=0xe5b78e,
         hair_hex=0x2a1f18,
-        top_hex=0xf0724a,    # California coastal coral shirt
+        top_hex=0x9c4a39,    # California coastal coral shirt
         pants_hex=0xd4be96,  # Khaki beach shorts
         shoe_hex=0xf5f6f8,   # Crisp white sneakers
         shorts=True,
         stride=0.13,
     )
     straw = make_mat("casual_straw", 0xe8d094, roughness=0.72)
-    hat_band = make_mat("casual_band", 0x1e6b8c, roughness=0.55)
+    hat_band = make_mat("casual_band", 0x47382e, roughness=0.55)
     shades = make_mat("casual_shades", 0x142636, roughness=0.08, metallic=0.55)
     tote = make_mat("casual_tote", 0xf2ead8, roughness=0.68)
-    stripe = make_mat("casual_stripe", 0x24a8a2, roughness=0.55)
+    stripe = make_mat("casual_stripe", 0xd2bc99, roughness=0.55)
 
-    # Wide-brim California sunhat
-    add_cyl("HatBrim", 0.23, 0.018, segments=16, loc=(0.0, 0.0, 1.67), mat=straw, parent=root, uv=None)
-    add_cyl("HatCrown", 0.128, 0.095, segments=14, loc=(0.0, 0.0, 1.72), mat=straw, parent=root, uv=None)
-    add_cyl("HatRibbon", 0.132, 0.025, segments=14, loc=(0.0, 0.0, 1.685), mat=hat_band, parent=root, uv=None)
-    # Sunglasses facing -Y
-    add_box("Shades", (0.16, 0.03, 0.042), loc=(0.0, -0.122, 1.605), mat=shades, parent=root, uv=None)
-    # Tropical teal chest stripe & crossbody canvas tote bag
-    add_box("ShirtStripe", (0.34, 0.22, 0.075), loc=(0.0, 0.0, 1.18), mat=stripe, parent=root, uv=None)
-    add_tube("ToteStrap", [(-0.14, -0.09, 1.38), (0.18, -0.06, 0.92), (0.17, 0.09, 0.92), (-0.13, 0.09, 1.38)],
-             0.014, segments=6, mat=hat_band, parent=root)
-    add_box("ToteBag", (0.09, 0.24, 0.26), loc=(0.22, 0.02, 0.84), mat=tote, parent=root, uv=None)
+    brim = []
+    for radius, z in [(.084,1.669),(.155,1.668),(.165,1.662),(.165,1.654),(.092,1.659)]:
+        brim.append([(x,y,height-.009*math.cos(2*math.pi*i/8)) for i,(x,y,height) in
+                     enumerate(_oval(radius,radius+.022,z,16))])
+    add_loft("HatBrim", brim, mat=straw, parent=root, uv=None)
+    add_loft("HatCrown", [_oval(w,w+.021,z,14) for w,z in [(.096,1.659),(.092,1.735),
+             (.074,1.754),(.061,1.752)]], mat=straw, parent=root, uv=None)
+    add_loft("Ribbon", [_oval(.097,.118,z,14) for z in (1.674,1.699)], mat=hat_band, parent=root, uv=None)
+    for side in (-1,1):
+        add_sphere("Lens", .031, u_segs=8, v_segs=4, scale=(1.07,.28,.75),
+                   loc=(side*.038,-.104,1.599), mat=shades, parent=root, uv=None)
+        add_tube("Temple", [(side*.062,-.104,1.606),(side*.082,.002,1.60)],
+                 .004, segments=4, mat=shades, parent=root)
+    add_box("Bridge", (.026,.01,.007), loc=(0,-.11,1.605), mat=shades, parent=root, uv=None)
+    add_loft("Stripe", [_oval(w,d,z,12,-.005) for w,d,z in [(.181,.122,1.155),(.189,.128,1.208)]],
+             mat=stripe, parent=root, cap_top=False, cap_bottom=False, uv=None)
+    add_tube("ToteStrap", [(-.115,0,1.449),(-.106,-.09,1.38),(-.058,-.13,1.258),
+             (.037,-.119,1.119),(.145,-.09,.974),(.166,.069,.903),(.04,.115,1.12),(-.074,.116,1.32),
+             (-.115,0,1.449)], .011, segments=5, mat=hat_band, parent=root)
+    add_box("ToteBag", (.09,.24,.26), loc=(.189,.096,.84), mat=tote, bevel=.027, parent=root, uv=None)
 
     info = export_glb(os.path.join(OUT_DIR, "npc_casual.glb"))
     info.update({"id": "npc_casual", "name": "滨海游客与休闲市民", "kinds": ["tourist", "beach", "jogger"]})
@@ -130,7 +209,7 @@ def build_npc_casual():
 
 def build_npc_commuter():
     """地铁上班族 / 商务白领：深蓝西装外套、白衬衫领带、深灰西裤与手提公文包/双肩包"""
-    root, _ = _build_base_human(
+    root = _build_base_human(
         "NpcCommuter",
         skin_hex=0xe8be98,
         hair_hex=0x1e1b18,
@@ -146,13 +225,30 @@ def build_npc_commuter():
     pack = make_mat("comm_pack", 0x343c47, roughness=0.62)
     metal = make_mat("comm_metal", 0xcfd6de, roughness=0.25, metallic=0.8)
 
-    # Crisp white dress shirt front + crimson tie
-    add_box("DressShirt", (0.11, 0.04, 0.42), loc=(0.0, -0.102, 1.20), mat=shirt, parent=root, uv=None)
-    add_box("Tie", (0.032, 0.02, 0.34), loc=(0.0, -0.122, 1.18), mat=tie, parent=root, uv=None)
+    lapel = make_mat("comm_lapel", 0x1d314b, roughness=.49)
+    # Cross sections follow the shirt and jacket instead of a rectangular patch.
+    def fold(label, sections, mat):
+        rings = [[(x - w, y, z), (x, y - .006, z), (x + w, y, z),
+                  (x + w, y + .008, z), (x - w, y + .008, z)] for x,y,z,w in sections]
+        add_loft(label, rings, mat=mat, parent=root, uv=None)
+
+    fold("DressShirt", [(0,-.127,1.16,.009), (0,-.131,1.26,.044),
+                        (0,-.109,1.352,.061), (0,-.079,1.438,.071)], shirt)
+    fold("Tie", [(0,-.139,1.18,.007), (0,-.141,1.214,.019), (0,-.141,1.26,.016),
+                 (0,-.118,1.352,.011), (0,-.101,1.395,.013)], tie)
+    for side in (-1, 1):
+        fold("Lapel", [(side*.006,-.124,1.088,.005), (side*.053,-.133,1.26,.021),
+                       (side*.103,-.099,1.365,.041), (side*.088,-.091,1.385,.019),
+                       (side*.104,-.086,1.401,.024), (side*.068,-.077,1.442,.014)], lapel)
+        fold("CollarPoint", [(side*.031,-.121,1.362,.003), (side*.038,-.099,1.407,.026),
+                             (side*.059,-.068,1.454,.014)], shirt)
+    for z in (1.075, 1.013, .953):
+        add_cyl("Button", .008, .007, segments=8, loc=(.006,-.114,z),
+                rot=(math.pi/2,0,0), mat=lapel, parent=root, uv=None)
     # Slim urban commuter laptop backpack on back (+Y) + leather briefcase in right hand
     add_box("LaptopPack", (0.26, 0.11, 0.34), loc=(0.0, 0.155, 1.16), mat=pack, parent=root, uv=None)
-    add_box("Briefcase", (0.08, 0.34, 0.26), loc=(0.28, -0.14, 0.68), mat=briefcase, parent=root, uv=None)
-    add_box("BriefcaseClasp", (0.09, 0.06, 0.03), loc=(0.28, -0.14, 0.78), mat=metal, parent=root, uv=None)
+    add_box("Briefcase", (0.08, 0.34, 0.26), loc=(0.212, -0.191, 0.675), bevel=.014, mat=briefcase, parent=root, uv=None)
+    add_box("BriefcaseClasp", (0.09, 0.06, 0.03), loc=(0.221, -0.191, 0.78), mat=metal, parent=root, uv=None)
 
     info = export_glb(os.path.join(OUT_DIR, "npc_commuter.glb"))
     info.update({"id": "npc_commuter", "name": "地铁上班族与城市通勤者", "kinds": ["commuter", "student", "local", "traveller"]})
@@ -161,7 +257,7 @@ def build_npc_commuter():
 
 def build_npc_rider():
     """外卖骑手 / 快递员：安全头盔、亮黄反光工装夹克、高可视反光条与保温配送背包"""
-    root, _ = _build_base_human(
+    root = _build_base_human(
         "NpcRider",
         skin_hex=0xe4b58c,
         hair_hex=0x221d18,
@@ -178,11 +274,13 @@ def build_npc_rider():
     navy = make_mat("rider_navy", 0x1c324a, roughness=0.60)
 
     # Safety helmet with dark shield visor
-    add_sphere("HelmetShell", 0.148, u_segs=14, v_segs=10, loc=(0.0, 0.008, 1.635), scale=(1.02, 1.08, 0.92), mat=helmet, parent=root, uv=None)
-    add_box("HelmetVisor", (0.18, 0.06, 0.068), loc=(0.0, -0.132, 1.615), mat=visor, parent=root, uv=None)
-    # Navy shoulder yoke & reflective hi-vis chest/back stripes
-    add_box("ShoulderYoke", (0.37, 0.22, 0.10), loc=(0.0, 0.0, 1.36), mat=navy, parent=root, uv=None)
-    add_box("ReflectBand", (0.36, 0.23, 0.045), loc=(0.0, 0.0, 1.06), mat=reflect, parent=root, uv=None)
+    add_loft("HelmetShell", [_oval(w,w+.023,z,14) for w,z in
+             [(.107,1.604),(.113,1.665),(.087,1.735),(.033,1.768)]], mat=helmet, parent=root, uv=None)
+    add_box("HelmetVisor", (.176,.072,.016), loc=(0,-.121,1.625), mat=visor, bevel=.007, parent=root, uv=None)
+    add_loft("ShoulderYoke", [_oval(.215,.113,1.35,12),_oval(.18,.098,1.41,12)],
+             mat=navy, parent=root, cap_top=False, cap_bottom=False, uv=None)
+    add_loft("ReflectBand", [_oval(.178,.119,z,12) for z in (1.04,1.086)], mat=reflect, parent=root,
+             cap_top=False, cap_bottom=False, uv=None)
     # Insulated thermal food/parcel backpack (+Y)
     add_box("ThermalPack", (0.34, 0.24, 0.38), loc=(0.0, 0.23, 1.15), mat=box_blue, parent=root, uv=None)
     add_box("PackReflect", (0.35, 0.02, 0.05), loc=(0.0, 0.355, 1.18), mat=reflect, parent=root, uv=None)
@@ -194,7 +292,7 @@ def build_npc_rider():
 
 def build_npc_staff():
     """机场 / 码头 / 地铁工作人员：大檐制服帽、天蓝制服衬衫、荧光安全马甲与手持对讲机"""
-    root, _ = _build_base_human(
+    root = _build_base_human(
         "NpcStaff",
         skin_hex=0xe6ba92,
         hair_hex=0x1f1c18,
@@ -211,13 +309,15 @@ def build_npc_staff():
     radio = make_mat("staff_radio", 0x1d2026, roughness=0.40)
 
     # Transit/aviation peaked uniform cap with gold emblem
-    add_cyl("CapCrown", 0.132, 0.075, segments=14, loc=(0.0, 0.005, 1.70), mat=cap_navy, parent=root, uv=None)
+    add_cyl("CapCrown", 0.109, 0.09, segments=14, loc=(0.0, 0.005, 1.71), mat=cap_navy, parent=root, uv=None)
     add_box("CapPeak", (0.16, 0.10, 0.016), loc=(0.0, -0.135, 1.668), rot=(-0.18, 0.0, 0.0), mat=cap_navy, parent=root, uv=None)
-    add_sphere("CapEmblem", 0.020, u_segs=8, v_segs=6, loc=(0.0, -0.132, 1.705), mat=gold, parent=root, uv=None)
+    add_sphere("CapEmblem", 0.020, u_segs=8, v_segs=6, loc=(0.0, -0.105, 1.705), mat=gold, parent=root, uv=None)
     # Neon-lime hi-vis ground-crew vest with silver reflective strips
-    add_box("SafetyVest", (0.36, 0.225, 0.42), loc=(0.0, 0.0, 1.13), mat=vest, parent=root, uv=None)
-    add_box("VestReflectLo", (0.37, 0.235, 0.042), loc=(0.0, 0.0, 1.00), mat=reflect, parent=root, uv=None)
-    add_box("VestReflectHi", (0.37, 0.235, 0.042), loc=(0.0, 0.0, 1.18), mat=reflect, parent=root, uv=None)
+    add_loft("SafetyVest", [_oval(w,d,z,12) for z,w,d in [(.91,.188,.143),
+             (1.05,.18,.135),(1.28,.205,.148),(1.37,.209,.12)]], mat=vest, parent=root, uv=None)
+    for z,w in [(1,.19),(1.18,.203)]:
+        add_loft("VestReflect", [_oval(w,.151,h,12) for h in (z,z+.037)], mat=reflect,
+                 cap_top=False, cap_bottom=False, parent=root, uv=None)
     # Belt walkie-talkie radio with antenna
     add_box("RadioBody", (0.045, 0.065, 0.13), loc=(-0.19, -0.02, 0.90), mat=radio, parent=root, uv=None)
     add_cyl("RadioAntenna", 0.006, 0.14, segments=6, loc=(-0.19, -0.02, 1.02), mat=radio, parent=root, uv=None)

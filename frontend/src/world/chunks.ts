@@ -6,19 +6,21 @@ import { HERO_REPLACE_ZONES } from "../city/assets";
 import { makeMaterials } from "../city/materials";
 import { palmFrond } from "../city/frond";
 import { WorldData } from "./WorldData";
-import { plantTrees, TreeBatch } from "./treeBatches";
+import { cullInstances, plantTrees, TreeBatch } from "./treeBatches";
 
 const OX = -24576, OZ = -45056, CH = 2048;
 
-function paint(g: THREE.BufferGeometry, col: number, sway: (y: number, x: number, z: number) => number): THREE.BufferGeometry {
+function paint(g: THREE.BufferGeometry, col: number, sway: (y: number, x: number, z: number) => number, keepUv = false): THREE.BufferGeometry {
   const n = g.attributes.position.count, c = new Float32Array(n * 3), s = new Float32Array(n), k = new THREE.Color(col), p = g.attributes.position;
   for (let i = 0; i < n; i++) { const v = 0.85 + 0.3 * Math.abs(Math.sin(i * 12.9898)); c[i * 3] = k.r * v; c[i * 3 + 1] = k.g * v; c[i * 3 + 2] = k.b * v; s[i] = sway(p.getY(i), p.getX(i), p.getZ(i)); }
   g.setAttribute("color", new THREE.BufferAttribute(c, 3)); g.setAttribute("sway", new THREE.BufferAttribute(s, 1));
-  const out = g.index ? g.toNonIndexed() : g; out.deleteAttribute("uv"); return out;
+  const out = g.index ? g.toNonIndexed() : g;
+  if (!keepUv) out.deleteAttribute("uv");
+  return out;
 }
 
 export function treeGeometries() {
-  // 棕榈/王椰：膨大根基 + 自然弯弧环纹树干 + 绿色叶鞘 + 10 片双层V脊羽状大椰叶（轻量化 ~168 面，剪影饱满）
+  // 王椰叶片的局部坐标随树冠摆动，树干使用零坐标。
   const parts: THREE.BufferGeometry[] = [];
   const trunkH = 7.4;
   const trunk = new THREE.CylinderGeometry(0.14, 0.28, trunkH, 5, 4, true); trunk.translate(0, trunkH * 0.5, 0);
@@ -43,8 +45,8 @@ export function treeGeometries() {
     parts.push(paint(nut, c % 2 === 0 ? 0x5d7a2b : 0x7b5c30, () => 0.50));
   }
   const layers: [number, number, number, number, number][] = [
-    [5, 4.65, 0.78, 0.62, 0.12], // 下层垂弧大椰叶
-    [4, 3.85, 1.28, 0.34, 0.68], // 中层舒展主叶
+    [5, 4.65, 0.94, 0.93, 0.12], // 下层垂弧大椰叶
+    [4, 3.85, 1.35, 0.48, 0.68], // 中层舒展主叶
     [3, 2.75, 1.85, 0.10, 1.18], // 顶层新生嫩叶
   ];
   let frondIdx = 0;
@@ -53,8 +55,13 @@ export function treeGeometries() {
       const f = palmFrond(len * (0.95 + 0.05 * Math.cos(i * 7)), 0.66, lift, droop * 2.65);
       f.rotateY((i / count) * Math.PI * 2 + phase);
       f.translate(0.62, trunkH + 0.92, 0);
-      const col = frondIdx++ % 3 === 0 ? 0x356d26 : frondIdx % 2 ? 0x48882e : 0x589d38;
-      parts.push(paint(f, col, (_y, x, z) => 0.55 + Math.hypot(x - 0.62, z) * 0.16));
+      const col = frondIdx++ % 3 === 0 ? 0x314529 : frondIdx % 2 ? 0x465a2a : 0x647432;
+      parts.push(paint(f, col, (_y, x, z) => 0.55 + Math.hypot(x - 0.62, z) * 0.16, true));
+    }
+  }
+  for (const part of parts) {
+    if (!part.hasAttribute("uv")) {
+      part.setAttribute("uv", new THREE.Float32BufferAttribute(new Float32Array(part.attributes.position.count * 2), 2));
     }
   }
   const palm = mergeGeometries(parts)!;
@@ -192,11 +199,47 @@ export function treeGeometries() {
   return { palm, broad, forest, phoenix, palmFar, broadFar, forestFar, phoenixFar, lamp };
 }
 
-interface Chunk { ck: number; id: number; lod: "near" | "far"; group: THREE.Group; state: "loading" | "ready"; buildings?: THREE.Mesh[]; lampMesh?: THREE.Object3D; trees?: TreeBatch[] }
-interface HlodSector { mesh: THREE.InstancedMesh; ranges: { ck: number; bit: number; start: number; end: number }[]; mask: number }
+interface IndexSections { sectionSize: number; bounds: Float32Array }
+interface BuildingSection {
+  mesh: THREE.Mesh;
+  fullCount: number;
+  trimCount: number;
+  detailed: boolean;
+  sections?: IndexSections;
+}
+interface RoadSection extends IndexSections {
+  mesh: THREE.Mesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]>;
+}
+interface Chunk { ck: number; id: number; lod: "near" | "far"; group: THREE.Group; state: "loading" | "ready"; buildings?: BuildingSection[]; farBounds?: THREE.Box3; road?: RoadSection; lampMesh?: THREE.InstancedMesh; trees?: TreeBatch[] }
+// A 5×5 sector uses at most 25 bits, one per non-empty chunk in the worker's ordered stream.
+const HLOD_SECTOR_SIZE = 5;
+const HLOD_SECTORS_PER_AXIS = 30 / HLOD_SECTOR_SIZE;
+interface HlodRange { ck: number; bit: number; start: number; end: number; bounds: THREE.Box3 }
+interface HlodSector {
+  mesh: THREE.InstancedMesh;
+  ranges: HlodRange[];
+  coverageMask: number;
+  mask: number;
+}
+
+function createHlodBoxGeometry(): THREE.BufferGeometry {
+  const geometry = new THREE.BoxGeometry(1, 1, 1);
+  // HLOD_V turns +X and +Z to the camera-facing sides. Keep the roof in its original order.
+  const indices = geometry.index!.array;
+  const visibleFaces = new Uint16Array(18);
+  for (const face of [0, 2, 4]) {
+    visibleFaces.set(indices.subarray(face * 6, face * 6 + 6), face * 3);
+  }
+  geometry.clearGroups();
+  geometry.setIndex(new THREE.BufferAttribute(visibleFaces, 1));
+  return geometry;
+}
 
 export class Chunks {
   group = new THREE.Group(); mats = makeMaterials(); geos = treeGeometries();
+  private roadBounds = new THREE.Box3();
+  private roadMergeGap = 6 * 512;
+  private buildingMaterials = [this.mats.bld];
   private sharedGeos = new Set<THREE.BufferGeometry>(Object.values(this.geos));
   private nearTreeGeos = [this.geos.palm, this.geos.broad, this.geos.forest, this.geos.phoenix];
   private farTreeGeos = [this.geos.palmFar, this.geos.broadFar, this.geos.forestFar, this.geos.phoenixFar];
@@ -204,7 +247,7 @@ export class Chunks {
   private workers: Worker[] = []; private busy: number[] = []; private chunks = new Map<string, Chunk>(); private queue: { ck: number; lod: "near" | "far"; d: number }[] = [];
   private reqId = 0; private readyCount = 0; private lastKey = "";
   private hlodSectors: HlodSector[] = []; private hlodData: Float32Array | null = null; private hlodDirty = false; private hlodRequested = false;
-  private hlodBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+  private hlodBoxGeo = createHlodBoxGeometry();
   private hlodTmpM = new THREE.Matrix4(); private hlodTmpQ = new THREE.Quaternion(); private hlodTmpS = new THREE.Vector3(); private hlodTmpP = new THREE.Vector3(); private hlodUp = new THREE.Vector3(0, 1, 0); private hlodCol = new THREE.Color();
   constructor(private world: WorldData, private q: QualityPreset) {
     // 单一零装箱极速 Worker（相比双 Worker 直接省去一份完整 18.3MB 城市包与 JS 堆内存）
@@ -241,7 +284,7 @@ export class Chunks {
   nearReady(x: number, z: number) { const c = this.chunks.get(`n${this.ckOf(x, z)}`); return !!c && c.state === "ready"; }
   private ckOf(x: number, z: number) { return Math.floor((z - OZ) / CH) * 30 + Math.floor((x - OX) / CH); }
 
-  update(cam: THREE.Vector3, px: number, pz: number) {
+  update(cam: THREE.Vector3, px: number, pz: number, frustum?: THREE.Frustum) {
     this.mats.glow.uniforms.uPx.value = window.innerHeight;
     const key = `${Math.floor(px / 256)},${Math.floor(pz / 256)}`;
     if (key !== this.lastKey) {
@@ -278,24 +321,80 @@ export class Chunks {
     const shMaxBld = this.q.shadows && cam.y < 420 ? this.q.shadowRadius * 1.85 + 20 : -1;
     for (const [k, c] of this.chunks) {
       if (c.state !== "ready") continue;
-      if (c.lod === "far") { const n = this.chunks.get(`n${c.ck}`); c.group.visible = !(n && n.state === "ready"); far++; }
-      else {
+      if (c.lod === "far") {
+        const covered = this.chunks.get(`n${c.ck}`)?.state === "ready";
+        c.group.visible = !covered && (!frustum || !c.farBounds || frustum.intersectsBox(c.farBounds));
+        far++;
+      } else {
         near++;
         const cx = c.ck % 30, cz = (c.ck / 30) | 0;
         const mx = Math.max(OX + cx * CH, Math.min(cam.x, OX + (cx + 1) * CH)), mz = Math.max(OZ + cz * CH, Math.min(cam.z, OZ + (cz + 1) * CH));
         const cd = Math.hypot(mx - cam.x, mz - cam.z);
-        if (c.lampMesh) c.lampMesh.visible = cd < 950;
-        if (c.trees) for (const batch of c.trees) batch.update(cam, this.q.shadows);
+        if (c.road && frustum) this.updateRoadSections(c.road, frustum);
+        if (c.lampMesh) {
+          if (cd < 950) cullInstances(c.lampMesh, frustum);
+          else c.lampMesh.visible = false;
+        }
+        if (c.trees) for (const batch of c.trees) batch.update(cam, this.q.shadows, frustum);
         if (c.buildings) for (const building of c.buildings) {
-          building.castShadow = shMaxBld > 0 && building.geometry.boundingBox!.distanceToPoint(cam) <= shMaxBld;
+          const { mesh, fullCount, trimCount, sections } = building;
+          const geometry = mesh.geometry;
+          const bounds = mesh.geometry.boundingBox!;
+          const distance = bounds.distanceToPoint(cam);
+          mesh.castShadow = distance <= shMaxBld;
+          // Off-camera casters can still shade visible streets.
+          mesh.visible = mesh.castShadow || !frustum || frustum.intersectsBox(bounds);
+          if (trimCount) building.detailed = distance < (building.detailed ? 580 : 500);
+          const { start } = geometry.drawRange;
+          const count = building.detailed ? fullCount : fullCount - trimCount;
+          geometry.drawRange.count = count;
+          if (!sections) continue;
+          // Shadow passes use the same groups as the main view. Preserve the caster's entire LOD range.
+          if (mesh.castShadow || !frustum) {
+            const range = geometry.groups[0];
+            if (range) { range.start = start; range.count = count; }
+            else geometry.addGroup(start, count, 0);
+            geometry.groups.length = 1;
+          } else if (mesh.visible) {
+            mesh.visible = this.updateIndexGroups(geometry, sections, start, start + count, 3 * 1024, frustum);
+          }
         }
       }
     }
-    if (this.hlodDirty && this.hlodSectors.length && this.hlodData) {
-      this.hlodDirty = false;
-      this.syncHlodVisibility();
-    }
+    if (this.hlodData && (frustum || this.hlodDirty)) this.syncHlodVisibility(frustum);
     this.stats.near = near; this.stats.far = far; this.stats.pending = this.queue.length + this.busy.reduce((a, b) => a + b, 0);
+  }
+
+  private updateRoadSections(road: RoadSection, frustum: THREE.Frustum) {
+    const geometry = road.mesh.geometry;
+    road.mesh.visible = this.updateIndexGroups(geometry, road, 0, geometry.index!.count, this.roadMergeGap, frustum);
+  }
+
+  private updateIndexGroups(geometry: THREE.BufferGeometry, { bounds, sectionSize }: IndexSections,
+    first: number, last: number, mergeGap: number, frustum: THREE.Frustum) {
+    let groupCount = 0;
+    let previous: THREE.BufferGeometry["groups"][number] | undefined;
+    for (let start = first, offset = 0; start < last; start += sectionSize, offset += 6) {
+      this.roadBounds.min.fromArray(bounds, offset);
+      this.roadBounds.max.fromArray(bounds, offset + 3);
+      if (!frustum.intersectsBox(this.roadBounds)) continue;
+      const end = Math.min(start + sectionSize, last);
+      // Retain short invisible gaps to limit draw calls while preserving index order.
+      if (previous && start - previous.start - previous.count <= mergeGap) {
+        previous.count = end - previous.start;
+        continue;
+      }
+      const group = geometry.groups[groupCount];
+      if (group) {
+        group.start = start;
+        group.count = end - start;
+      } else {
+        geometry.addGroup(start, end - start, 0);
+      }
+      previous = geometry.groups[groupCount++];
+    }
+    geometry.groups.length = groupCount;
+    return groupCount > 0;
   }
 
   private dispose(c: Chunk) {
@@ -304,15 +403,28 @@ export class Chunks {
     this.hlodDirty = true;
   }
 
-  private syncHlodVisibility() {
-    if (!this.hlodSectors.length || !this.hlodData) return;
-    const d = this.hlodData;
-    let shown = 0;
+  private syncHlodVisibility(frustum?: THREE.Frustum) {
+    const d = this.hlodData!;
+    if (this.hlodDirty) {
+      // Coverage depends on streaming only. A camera turn must never change the fallback count.
+      this.hlodDirty = false;
+      this.stats.hlod = 0;
+      for (const sector of this.hlodSectors) {
+        sector.coverageMask = 0;
+        for (const { ck, bit, start, end } of sector.ranges) {
+          if (this.chunks.get(`n${ck}`)?.state === "ready" || this.chunks.get(`f${ck}`)?.state === "ready") continue;
+          sector.coverageMask |= bit;
+          this.stats.hlod += (end - start) / 11;
+        }
+      }
+    }
     for (const sector of this.hlodSectors) {
       const { ranges, mesh } = sector;
-      let mask = 0;
-      for (const { ck, bit } of ranges) {
-        if (this.chunks.get(`n${ck}`)?.state !== "ready" && this.chunks.get(`f${ck}`)?.state !== "ready") mask |= bit;
+      let mask = sector.coverageMask;
+      if (frustum && mask) {
+        for (const { bit, bounds } of ranges) {
+          if ((mask & bit) && !frustum.intersectsBox(bounds)) mask &= ~bit;
+        }
       }
       if (mask !== sector.mask) {
         sector.mask = mask;
@@ -336,9 +448,7 @@ export class Chunks {
           mesh.instanceColor!.needsUpdate = true;
         }
       }
-      shown += mesh.count;
     }
-    this.stats.hlod = shown;
   }
 
   private onMessage(wi: number, m: any) {
@@ -350,25 +460,32 @@ export class Chunks {
     if (m.type === "skyline") {
       const d: Float32Array = m.data, count = d.length / 11;
       if (count > 0) {
-        const buckets = Array.from({ length: 100 }, () => ({ ranges: [] as HlodSector["ranges"], bounds: new THREE.Box3(), size: 0 }));
+        const buckets = Array.from({ length: HLOD_SECTORS_PER_AXIS ** 2 }, () => ({ ranges: [] as HlodRange[], size: 0 }));
         const corner = new THREE.Vector3();
         for (let offset = 0; offset < d.length; offset += 11) {
           const ck = d[offset + 7];
-          const bucket = buckets[Math.floor(ck / 90) * 10 + Math.floor((ck % 30) / 3)];
-          const last = bucket.ranges[bucket.ranges.length - 1];
-          if (last?.ck === ck) last.end = offset + 11;
-          else bucket.ranges.push({ ck, bit: 1 << bucket.ranges.length, start: offset, end: offset + 11 });
+          const row = Math.floor(ck / (30 * HLOD_SECTOR_SIZE));
+          const column = Math.floor((ck % 30) / HLOD_SECTOR_SIZE);
+          const bucket = buckets[row * HLOD_SECTORS_PER_AXIS + column];
+          let range = bucket.ranges[bucket.ranges.length - 1];
+          if (range?.ck !== ck) {
+            range = { ck, bit: 1 << bucket.ranges.length, start: offset, end: offset, bounds: new THREE.Box3() };
+            bucket.ranges.push(range);
+          }
+          range.end = offset + 11;
           const radius = Math.hypot(d[offset + 3], d[offset + 5]) * 0.5;
-          bucket.bounds.expandByPoint(corner.set(d[offset] - radius, d[offset + 1], d[offset + 2] - radius));
-          bucket.bounds.expandByPoint(corner.set(d[offset] + radius, d[offset + 1] + d[offset + 4], d[offset + 2] + radius));
+          range.bounds.expandByPoint(corner.set(d[offset] - radius, d[offset + 1], d[offset + 2] - radius));
+          range.bounds.expandByPoint(corner.set(d[offset] + radius, d[offset + 1] + d[offset + 4], d[offset + 2] + radius));
           bucket.size++;
         }
-        for (const { ranges, bounds, size } of buckets) {
+        for (const { ranges, size } of buckets) {
           if (!size) continue;
+          const bounds = new THREE.Box3();
+          for (const range of ranges) bounds.union(range.bounds);
           const mesh = new THREE.InstancedMesh(this.hlodBoxGeo, this.mats.hlod, size);
           mesh.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere());
           mesh.count = 0;
-          this.hlodSectors.push({ mesh, ranges, mask: -1 });
+          this.hlodSectors.push({ mesh, ranges, coverageMask: 0, mask: -1 });
           this.group.add(mesh);
         }
         this.hlodData = d; this.hlodDirty = true;
@@ -395,22 +512,31 @@ export class Chunks {
           section.setDrawRange(block.start, block.count);
           section.boundingBox = new THREE.Box3(new THREE.Vector3(block.minX, block.minY, block.minZ), new THREE.Vector3(block.maxX, block.maxY, block.maxZ));
           section.boundingSphere = section.boundingBox.getBoundingSphere(new THREE.Sphere());
-          const mesh = new THREE.Mesh(section, mat);
-          c.buildings.push(mesh);
+          const sections: IndexSections | undefined = block.bounds ? { bounds: block.bounds, sectionSize: block.sectionSize } : undefined;
+          const mesh = new THREE.Mesh(section, sections ? this.buildingMaterials : mat);
+          if (sections) section.addGroup(block.start, block.count, 0);
+          c.buildings.push({ mesh, fullCount: block.count, trimCount: block.trimCount, detailed: true, sections });
           c.group.add(mesh);
         }
         return null;
       }
+      if (m.lod === "far") {
+        g.computeBoundingBox();
+        c.farBounds = g.boundingBox!;
+      }
       g.computeBoundingSphere();
       const mesh = new THREE.Mesh(g, mat); c.group.add(mesh); return mesh;
     };
-    const bm = mk(m.bld, this.mats.bld, [["position", 3], ["normal", 3], ["color", 3], ["fac", 3]]);
-    if (bm && m.lod === "near") {
-      bm.geometry.computeBoundingBox();
-      c.buildings = [bm];
-    }
+    mk(m.bld, this.mats.bld, [["position", 3], ["normal", 3], ["color", 3], ["fac", 3]]);
     if (m.lod === "near") {
-      const r = mk(m.road, this.mats.road, [["position", 3], ["uv", 2], ["attr", 3]]); if (r) r.renderOrder = 1;
+      const r = mk(m.road, this.mats.road, [["position", 3], ["roadSize", 2], ["roadBits", 3]]);
+      if (r) {
+        r.renderOrder = 1;
+        const mesh = r as THREE.Mesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]>;
+        mesh.material = [this.mats.road];
+        mesh.geometry.addGroup(0, mesh.geometry.index!.count, 0);
+        c.road = { mesh, sectionSize: m.road.sectionSize, bounds: m.road.sectionBounds };
+      }
       c.trees = plantTrees(m.trees, this.nearTreeGeos, this.farTreeGeos, this.mats.tree, c.group);
       const l: Float32Array = m.lamps, nl = l.length / 5;
       if (nl) {
@@ -420,7 +546,11 @@ export class Chunks {
           qt.setFromAxisAngle(up, Math.atan2(l[i * 5 + 3], l[i * 5 + 4])); sc.setScalar(1); ps.set(l[i * 5], l[i * 5 + 1], l[i * 5 + 2]); mat.compose(ps, qt, sc); lm.setMatrixAt(i, mat);
           gp[i * 3] = l[i * 5] + l[i * 5 + 3] * 1.95; gp[i * 3 + 1] = l[i * 5 + 1] + 8.25; gp[i * 3 + 2] = l[i * 5 + 2] + l[i * 5 + 4] * 1.95; gc[i * 3] = 1; gc[i * 3 + 1] = 0.76; gc[i * 3 + 2] = 0.44;
         }
-        lm.boundingSphere = new THREE.Sphere(center, 1700); lm.castShadow = false; c.lampMesh = lm; c.group.add(lm);
+        lm.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        // The renderer also uses this center to sort opaque batches at equal depth.
+        lm.boundingSphere = new THREE.Sphere(center, 1700);
+        c.lampMesh = lm;
+        c.group.add(lm);
         const pg = new THREE.BufferGeometry(); pg.setAttribute("position", new THREE.BufferAttribute(gp, 3)); pg.setAttribute("gcol", new THREE.BufferAttribute(gc, 3)); pg.boundingSphere = new THREE.Sphere(center, 1700);
         const pts = new THREE.Points(pg, this.mats.glow); pts.renderOrder = 8; c.group.add(pts);
       }

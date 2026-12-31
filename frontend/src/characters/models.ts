@@ -133,7 +133,7 @@ function rubberMat(): THREE.MeshStandardMaterial {
 }
 
 // 沿车辆侧面轮廓(z, y)挤压并带倒角 + 可选 3D 截面收腰/溜背/V型船首曲面雕塑，自动对齐车头朝向 +Z
-function sculptProfile(
+export function sculptProfile(
   pts: [number, number][],
   width: number,
   bevel = 0.08,

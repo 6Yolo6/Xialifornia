@@ -229,9 +229,9 @@ export class WorldData {
   }
 
   // 遍历矩形范围内的路段（供小地图/地图绘制）
-  segmentsIn(x0: number, z0: number, x1: number, z1: number, cb: (way: number, ax: number, az: number, bx: number, bz: number) => void) {
+  segmentsIn(x0: number, z0: number, x1: number, z1: number, cb: (way: number, ax: number, az: number, bx: number, bz: number, ay: number, by: number) => void) {
     const n = this.gN, c0 = Math.max(0, ((x0 - OX) / 128) | 0), c1 = Math.min(n - 1, ((x1 - OX) / 128) | 0), r0 = Math.max(0, ((z0 - OZ) / 128) | 0), r1 = Math.min(n - 1, ((z1 - OZ) / 128) | 0), nd = this.nodes;
-    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) { const k = r * n + c; for (let p = this.gStart[k]; p < this.gStart[k + 1]; p++) { const item = this.gItems[p], w = item >>> 10, i = this.wayStart[w] + (item & 1023), a = this.wayNodes[i] * 3, b = this.wayNodes[i + 1] * 3; cb(w, nd[a], nd[a + 1], nd[b], nd[b + 1]); } }
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) { const k = r * n + c; for (let p = this.gStart[k]; p < this.gStart[k + 1]; p++) { const item = this.gItems[p], w = item >>> 10, i = this.wayStart[w] + (item & 1023), a = this.wayNodes[i] * 3, b = this.wayNodes[i + 1] * 3; cb(w, nd[a], nd[a + 1], nd[b], nd[b + 1], nd[a + 2], nd[b + 2]); } }
   }
 
   private buildGraph() {
@@ -787,6 +787,26 @@ export class WorldData {
   wayLabel(way: number): string { return this.roadNames[this.wayName[way]] || ["高速公路", "快速路", "主干道", "次干道", "支路", "居住区道路", "内部道路", "步行街", "步行道", "自行车道", "土路", "铁路"][this.wayClass[way]]; }
 
   // ---------- 建筑与桥墩碰撞（按分块惰性建立 64 m 网格）
+  // 只查候选墩所在的 2 m 格。取离格心最近的等分采样点，复现 buildNear 的地面车道占用，避免桥面挡住自身。
+  private pierBlocked(px: number, pz: number): boolean {
+    const x = Math.floor(px / 2) * 2 + 1, z = Math.floor(pz / 2) * 2 + 1;
+    let blocked = false;
+    this.segmentsIn(x, z, x, z, (way, ax, az, bx, bz) => {
+      if (blocked || (this.wayFlags[way] & (F.bridge | F.deck | F.tunnel))) return;
+      const cls = this.wayClass[way];
+      if (cls > 6 && cls !== 11) return;
+      const r = Math.max(0.85, (cls === 11 ? 2.2 : this.wayWidth[way] / 16) - 0.45);
+      if (x < Math.min(ax, bx) - r || x > Math.max(ax, bx) + r || z < Math.min(az, bz) - r || z > Math.max(az, bz) + r) return;
+      const dx = bx - ax, dz = bz - az, len2 = dx * dx + dz * dz;
+      const steps = Math.max(1, Math.ceil(Math.sqrt(len2) / 2.5));
+      const t = len2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / len2)) : 0;
+      const s = Math.round(t * steps);
+      const ex = x - (ax + dx * s / steps), ez = z - (az + dz * s / steps);
+      blocked = ex * ex + ez * ez <= r * r;
+    });
+    return blocked;
+  }
+
   private ensureCollision(ck: number) {
     if (ck < 0 || ck >= 900) return;
     const prev = this.colBuilt.get(ck);
@@ -825,7 +845,7 @@ export class WorldData {
       const x = b.box[j * 7], z = b.box[j * 7 + 1], r = Math.hypot(b.box[j * 7 + 2], b.box[j * 7 + 3]) / 2;
       add(x - r, z - r, x + r, z + r, -(j + 1));
     }
-    // 惰性索引高架桥墩（与 chunk.worker.ts 中的桥墩几何完全一致），防止地面车辆穿模桥墩
+    // 惰性索引高架桥墩，沿用 chunk.worker.ts 的布墩间距和占道后重试距离。
     const pierTouched: number[] = [];
     this.colPierBuilt.set(ck, pierTouched);
     const rChunkStart = this.roads.s.chunkStart;
@@ -855,6 +875,7 @@ export class WorldData {
             const qx = nodes[a], qz = nodes[a + 1], px = nodes[p], pz = nodes[p + 1], py = nodes[p + 2];
             acc += Math.hypot(px - qx, pz - qz);
             if (acc < 42) continue;
+            if (this.pierBlocked(px, pz)) { acc = 28; continue; }
             acc = 0;
             const g = Math.max(this.heightAt(px, pz), -15);
             if (py - g < 4.5) continue;
@@ -865,14 +886,24 @@ export class WorldData {
           let acc = 9;
           for (let i = i0 + 1; i < i1; i++) {
             const a = wayNodes[i - 1] * 3, p = wayNodes[i] * 3;
-            const qx = nodes[a], qz = nodes[a + 1], px = nodes[p], pz = nodes[p + 1], py = nodes[p + 2];
-            acc += Math.hypot(px - qx, pz - qz);
-            if (acc < 18) continue;
-            acc = 0;
-            const g = this.heightAt(px, pz);
-            const topY = py - (cls === 9 ? 0.66 : 0.52);
-            if (topY - g <= 0.75) continue;
-            addPier(px, pz, colHalf, colHalf, Math.atan2(px - qx, pz - qz), g - 1, topY);
+            // 步道几何使用 wayPts(w, 6)，长段内也会触发布墩和避让。
+            const ax = nodes[a], az = nodes[a + 1], ay = nodes[a + 2];
+            const dx = nodes[p] - ax, dz = nodes[p + 1] - az, dy = nodes[p + 2] - ay;
+            const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 6));
+            let qx = ax, qz = az;
+            for (let s = 1; s <= steps; s++) {
+              const px = ax + dx * s / steps, pz = az + dz * s / steps;
+              const seg = Math.hypot(px - qx, pz - qz);
+              qx = px; qz = pz;
+              if (seg < 0.05) continue;
+              acc += seg;
+              if (acc < 18) continue;
+              if (this.pierBlocked(px, pz)) { acc = 12; continue; }
+              acc = 0;
+              const g = this.heightAt(px, pz), topY = ay + dy * s / steps - (cls === 9 ? 0.66 : 0.52);
+              if (topY - g <= 0.75) continue;
+              addPier(px, pz, colHalf, colHalf, Math.atan2(dx, dz), g - 1, topY);
+            }
           }
         }
       }

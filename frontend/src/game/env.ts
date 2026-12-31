@@ -70,7 +70,7 @@ float sampleCascadeNear(vec3 wPos, vec3 n, out float edgeOut) {
   edgeOut = min(min(p.x, 1.0 - p.x), min(p.y, 1.0 - p.y));
   if (edgeOut <= 0.0 || p.z >= 1.0 || p.z <= 0.0) { edgeOut = 0.0; return 1.0; }
   float ndl = max(dot(n, uLightDir), 0.0);
-  float cmp = p.z - (uShadowInfo.z * (1.15 + 2.2 * (1.0 - ndl)) + 0.00035);
+  float cmp = p.z - (uShadowInfo.z * (1.0 + 3.0 * (1.0 - ndl)));
   // 4-tap 世界空间哈希旋转泊松盘软阴影（兼容顶点/片元着色器且旋转视角无屏幕闪烁）
   float ang = fract(52.9829189 * fract(dot(wPos.xz * 3.7 + vec2(wPos.y * 5.3), vec2(0.06711056, 0.00583715)))) * 6.2831853;
   float ca = cos(ang), sa = sin(ang);
@@ -144,6 +144,8 @@ vec3 applyFog(vec3 c, vec3 toFrag) {
   float hAtten = mix(1.0, exp(-avgH * 0.0018), 0.62);
   float seaMist = exp(-max(0.0, avgH - 4.0) * 0.018) * (0.18 + 0.45 * uHaze.x);
   float opticalDepth = dist * uFogDensity * (1.55 + seaMist) * hAtten + sq(dist * uFogDensity) * 0.65 * hAtten;
+  // Salt haze builds gradually between successive blocks in daylight.
+  opticalDepth += min(0.85, 0.00031 * dist) * hAtten * (1.0 - uNight);
   float f = 1.0 - exp(-opticalDepth);
   vec3 viewDir = toFrag / max(dist, 0.001);
   vec3 sf = normalize(vec3(uSunDir.x, 0.0, uSunDir.z) + vec3(1e-5, 0.0, 1e-5));

@@ -149,102 +149,229 @@ def build_twin_towers():
 
 
 def build_bagua_building():
-    """Gulangyu Bagua Building (八卦楼 / 鼓浪屿风琴博物馆) with iconic red octagonal dome."""
+    """Scale-correct Gulangyu Organ Museum guided by OSM and public photographs."""
     reset_scene()
-    granite = mat_granite("granite_plinth", stone_hex=0x9d978c, seam_hex=0x6f6a61, rows=6, cols=4, seed=201)
-    wall_brick = mat_minnan_brick("bagua_brick", brick_hex=0xbd6548, mortar_hex=0xe5dccb, rows=12, cols=6, seed=202)
-    wall_cream = mat_classic_facade("emit_night_bagua_wall", wall_hex=0xeadbc2, win_hex=0x3a4d5c,
-                                    cols=4, rows=2, lit_prob=0.62, emit_strength=1.35, seed=203)
-    col_white = make_mat("col_white", 0xf4f0e8, roughness=0.46)
-    dome_red = mat_roof_tile("dome_red_tile", tile_hex=0xbf3428, groove_hex=0x7c1d16, cols=18, rows=12, roughness=0.30, metallic=0.08, seed=204)
-    rib_white = make_mat("rib_white", 0xf4efe6, roughness=0.48)
-    gold_spire = make_mat("gold_spire", 0xd9a845, roughness=0.25, metallic=0.8)
-    win_glow = make_mat("emit_night_warm", 0xffd796, roughness=0.25, metallic=0.15, emission=0xffc266, emission_strength=1.4)
-
     root = make_empty("BaguaBuilding")
-    # Deep hillside plinth
-    add_box("Plinth", (46.0, 46.0, 10.5), loc=(0, 0, -1.75), mat=granite, bevel=0.35, parent=root, uv_scale=0.12)
-    # Four grand entrance stairways
-    for a_deg in (0, 90, 180, 270):
-        a = math.radians(a_deg)
-        sx, sy = math.sin(a), math.cos(a)
-        for st in range(5):
-            dist = 23.0 + st * 1.1
-            z = 3.2 - st * 0.6
-            w_x = 12.0 if a_deg in (0, 180) else 1.2
-            w_y = 1.2 if a_deg in (0, 180) else 12.0
-            add_box(f"Stair_{a_deg}_{st}", (w_x, w_y, 0.7), loc=(sx * dist, sy * dist, z), mat=granite, parent=root, uv_scale=0.16)
 
-    # Main 2-story core
-    add_box("CoreWall", (34.0, 34.0, 12.2), loc=(0, 0, 9.6), mat=wall_cream, parent=root, uv_scale=(0.08, 0.082))
-    add_box("FloorSlab2", (44.0, 44.0, 0.8), loc=(0, 0, 9.4), mat=col_white, bevel=0.15, parent=root, uv=None)
-    add_box("RoofCornice", (45.2, 45.2, 1.3), loc=(0, 0, 15.8), mat=col_white, bevel=0.25, parent=root, uv=None)
-    add_box("Parapet", (43.6, 43.6, 1.1), loc=(0, 0, 16.9), mat=wall_brick, parent=root, uv_scale=0.16)
+    stone = mat_granite("bagua_limestone", stone_hex=0xc8c3b8, seam_hex=0x9c958a, rows=7, cols=5, seed=2101)
+    facade = make_mat("bagua_lime_plaster", 0xd7cfbf, roughness=0.82)
+    red_brick = mat_minnan_brick("bagua_waterwheel_brick", brick_hex=0x94493d, mortar_hex=0xc6b8a8,
+                                 rows=10, cols=7, seed=2103)
+    dome_tile = mat_roof_tile("bagua_crimson_dome_tiles", tile_hex=0xb53c32, groove_hex=0x76251f,
+                              cols=18, rows=12, roughness=0.38, metallic=0.04, seed=2104)
+    trim = make_mat("bagua_painted_limestone", 0xe3ded4, roughness=0.55)
+    trim_shadow = make_mat("bagua_recess_shadow", 0x41434a, roughness=0.48)
+    timber = make_mat("bagua_window_sash", 0x49372f, roughness=0.52)
+    glass = make_mat("emit_night_bagua_glass", 0x64717a, roughness=0.20,
+                     emission=0xffd8a4, emission_strength=0.42)
+    finial = make_mat("bagua_bronze_finial", 0x8e7140, roughness=0.34, metallic=0.68)
 
-    # Glowing window bays on 2 floors around all 4 sides
-    for side in range(4):
-        ang = side * math.pi * 0.5
-        ca, sa = math.cos(ang), math.sin(ang)
-        for floor_z in (6.4, 12.6):
-            for u in (-12.0, -6.0, 0.0, 6.0, 12.0):
-                px = ca * u - sa * 17.2
-                py = sa * u + ca * 17.2
-                add_box(f"Win_{side}_{int(floor_z)}_{int(u)}", (2.4, 0.5, 3.2),
-                        loc=(px, py, floor_z), rot=(0, 0, ang), mat=win_glow, parent=root)
-        # Classical Greek-style portico colonnade (8 columns per side)
-        for u in (-19.5, -14.0, -8.5, -3.0, 3.0, 8.5, 14.0, 19.5):
-            px = ca * u - sa * 20.6
-            py = sa * u + ca * 20.6
-            add_cyl(f"Col_{side}_{int(u)}", 0.58, 12.2, segments=14, loc=(px, py, 9.6), mat=col_white, r_top=0.48, parent=root, uv=None)
-            add_box(f"Cap_{side}_{int(u)}", (1.45, 1.45, 0.55), loc=(px, py, 15.3), mat=col_white, bevel=0.06, parent=root, uv=None)
-            add_box(f"Base_{side}_{int(u)}", (1.35, 1.35, 0.50), loc=(px, py, 3.75), mat=col_white, bevel=0.05, parent=root, uv=None)
-        # Central triangular pediment over each facade
-        ped_pts = [(-9.5, 0.0), (9.5, 0.0), (0.0, 3.4)]
-        bm_rings = [
-            [(p[0], -0.6, p[1]) for p in ped_pts],
-            [(p[0], 0.6, p[1]) for p in ped_pts],
-        ]
-        px = -sa * 21.0
-        py = ca * 21.0
-        add_loft(f"Pediment_{side}", bm_rings, mat=col_white, smooth=False, loc=(px, py, 16.4), rot=(0, 0, ang), parent=root)
+    def tuscan_column(name, x, y, base, height, radius):
+        shaft_h = height - 0.72
+        add_box(name + "_plinth", (radius * 2.65, radius * 2.65, 0.30),
+                loc=(x, y, base + 0.15), mat=trim, bevel=0.04, parent=root, uv=None)
+        add_cyl(name + "_base_torus", radius * 1.22, 0.20, segments=20,
+                loc=(x, y, base + 0.40), mat=trim, parent=root, uv=None)
+        add_cyl(name + "_shaft", radius, shaft_h, segments=24,
+                loc=(x, y, base + 0.54 + shaft_h * 0.5), mat=trim,
+                r_top=radius * 0.91, parent=root, uv=None)
+        add_cyl(name + "_neck", radius * 1.14, 0.22, segments=20,
+                loc=(x, y, base + height - 0.29), mat=trim, parent=root, uv=None)
+        add_box(name + "_abacus", (radius * 2.65, radius * 2.65, 0.34),
+                loc=(x, y, base + height - 0.17), mat=trim, bevel=0.035, parent=root, uv=None)
 
-    # Octagonal drum + iconic crimson octagonal ribbed dome (八卦红顶)
-    n_oct = 8
-    drum_r = 12.2
-    drum0 = [(math.cos(i * math.pi / 4 + math.pi / 8) * drum_r, math.sin(i * math.pi / 4 + math.pi / 8) * drum_r, 16.2) for i in range(n_oct)]
-    drum1 = [(p[0], p[1], 20.2) for p in drum0]
-    add_loft("OctDrum", [drum0, drum1], mat=wall_brick, smooth=False, parent=root, uv="cyl", uv_scale=(8.0, 0.16))
-    # Oculus glowing windows on the 8 drum faces
-    for i in range(n_oct):
-        a = i * math.pi / 4
-        add_cyl(f"Oculus_{i}", 1.1, 0.8, segments=12,
-                loc=(math.cos(a) * (drum_r * 0.93), math.sin(a) * (drum_r * 0.93), 18.2),
-                rot=(0, math.pi / 2, a), mat=win_glow, parent=root)
+    # Site plinth, raised gallery and the broad front stair.
+    add_box("StoneTerrace", (59.0, 39.0, 2.2), loc=(0.0, 0.0, 1.1),
+            mat=stone, bevel=0.25, parent=root, uv_scale=0.14)
+    for step in range(7):
+        width = 15.0 + step * 0.7
+        depth = 0.8
+        z = 0.33 + step * 0.29
+        y = -24.1 + step * 0.8
+        add_box("EntranceStep_" + str(step), (width, depth, 0.36), loc=(0, y, z),
+                mat=stone, bevel=0.035, parent=root, uv_scale=0.18)
+    gallery_columns = [(-23.5 + i * 7.82, -17.1) for i in range(7)]
+    gallery_columns += [(-23.5 + i * 7.82, 17.1) for i in range(7)]
+    gallery_columns += [(-27.4, -10.2 + i * 6.8) for i in range(4)]
+    gallery_columns += [(27.4, -10.2 + i * 6.8) for i in range(4)]
+    for idx, (x, y) in enumerate(gallery_columns):
+        tuscan_column("GalleryPier_" + str(idx), x, y, 2.18, 3.82, 0.34)
+
+    # Main three-storey volume uses the published 53.3 m by 33 m proportions.
+    width, depth = 50.5, 30.0
+    base, top = 2.2, 15.55
+    add_box("ThreeStoreyMasonry", (width, depth, top - base), loc=(0, 0, (top + base) * 0.5),
+            mat=facade, bevel=0.22, parent=root, uv_scale=(0.075, 0.09))
+    add_box("LowerStringCourse", (51.0, 30.5, 0.42), loc=(0, 0, 8.55),
+            mat=trim, bevel=0.06, parent=root, uv=None)
+    add_box("UpperStringCourse", (51.0, 30.5, 0.38), loc=(0, 0, 12.08),
+            mat=trim, bevel=0.05, parent=root, uv=None)
+
+    def facade_window(name, side, along, center_z):
+        window_w, window_h = 1.66, 2.34
+        if side in ("front", "back"):
+            sign = -1 if side == "front" else 1
+            face = sign * (depth * 0.5 + 0.055)
+            pane = (window_w - 0.20, 0.11, window_h - 0.18)
+            location = (along, face, center_z)
+            add_box(name + "_opening", (window_w + 0.26, 0.15, window_h + 0.25),
+                    (along, face - sign * 0.035, center_z), mat=trim_shadow, parent=root, uv=None)
+            add_box(name + "_glass", pane, location, mat=glass, parent=root, uv=None)
+            for sx in (-1, 0, 1):
+                add_box(name + "_sash_v" + str(sx), (0.075, 0.16, window_h - 0.16),
+                        (along + sx * window_w * 0.36, face + sign * 0.07, center_z), mat=timber, parent=root, uv=None)
+            add_box(name + "_sash_h", (window_w - 0.12, 0.16, 0.075),
+                    (along, face + sign * 0.075, center_z), mat=timber, parent=root, uv=None)
+            add_box(name + "_sill", (window_w + 0.30, 0.34, 0.16),
+                    (along, face + sign * 0.12, center_z - window_h * 0.5), mat=trim, parent=root, uv=None)
+            for sx in (-1, 1):
+                add_box(name + "_jamb" + str(sx), (0.105, 0.24, window_h + 0.10),
+                        (along + sx * window_w * 0.5, face + sign * 0.11, center_z), mat=trim, parent=root, uv=None)
+        else:
+            sign = -1 if side == "left" else 1
+            face = sign * (width * 0.5 + 0.055)
+            pane = (0.11, window_w - 0.20, window_h - 0.18)
+            location = (face, along, center_z)
+            add_box(name + "_opening", (0.15, window_w + 0.26, window_h + 0.25),
+                    (face - sign * 0.035, along, center_z), mat=trim_shadow, parent=root, uv=None)
+            add_box(name + "_glass", pane, location, mat=glass, parent=root, uv=None)
+            for sy in (-1, 0, 1):
+                add_box(name + "_sash_v" + str(sy), (0.16, 0.075, window_h - 0.16),
+                        (face + sign * 0.07, along + sy * window_w * 0.36, center_z), mat=timber, parent=root, uv=None)
+            add_box(name + "_sash_h", (0.16, window_w - 0.12, 0.075),
+                    (face + sign * 0.075, along, center_z), mat=timber, parent=root, uv=None)
+            add_box(name + "_sill", (0.34, window_w + 0.30, 0.16),
+                    (face + sign * 0.12, along, center_z - window_h * 0.5), mat=trim, parent=root, uv=None)
+            for sy in (-1, 1):
+                add_box(name + "_jamb" + str(sy), (0.24, 0.105, window_h + 0.10),
+                        (face + sign * 0.11, along + sy * window_w * 0.5, center_z), mat=trim, parent=root, uv=None)
+
+    for floor, z in enumerate((4.05, 8.35, 12.65)):
+        for idx, x in enumerate((-20.5, -14.0, -7.0, 0.0, 7.0, 14.0, 20.5)):
+            if floor != 0 or x != 0.0:
+                facade_window("FrontWin_" + str(floor) + "_" + str(idx), "front", x, z)
+            facade_window("BackWin_" + str(floor) + "_" + str(idx), "back", x, z)
+        for idx, y in enumerate((-8.2, -2.8, 2.8, 8.2)):
+            facade_window("LeftWin_" + str(floor) + "_" + str(idx), "left", y, z)
+            facade_window("RightWin_" + str(floor) + "_" + str(idx), "right", y, z)
+
+    # Arched double-leaf entrance and the two-storey Tuscan loggia.
+    front_face = -(depth * 0.5 + 0.10)
+    add_box("EntryRecess", (4.35, 0.18, 3.85), (0.0, front_face, 4.12), mat=trim_shadow, parent=root, uv=None)
+    for side in (-1, 1):
+        add_box("EntryDoor_" + str(side), (1.75, 0.18, 3.15),
+                (side * 0.91, front_face - 0.12, 3.94), mat=timber, bevel=0.05, parent=root, uv=None)
+        add_box("EntryPanel_" + str(side), (1.13, 0.08, 2.32),
+                (side * 0.91, front_face - 0.23, 3.90), mat=stone, bevel=0.04, parent=root, uv=None)
+        add_cyl("EntryPull_" + str(side), 0.055, 0.08, segments=10,
+                loc=(side * 0.18, front_face - 0.31, 3.85), rot=(math.pi * 0.5, 0, 0), mat=finial, parent=root, uv=None)
+    add_box("EntryLimestoneLintel", (4.65, 0.48, 0.42), (0.0, front_face - 0.10, 6.04), mat=trim, parent=root, uv=None)
+    add_box("EntryTransom", (3.58, 0.10, 0.48), (0.0, front_face - 0.20, 5.77), mat=glass, parent=root, uv=None)
+    front_cols = (-20.0, -12.0, -4.0, 4.0, 12.0, 20.0)
+    for side in (-1, 1):
+        for idx, x in enumerate(front_cols):
+            tuscan_column("Loggia_" + str(side) + "_" + str(idx), x, side * 16.25, 6.0, 9.2, 0.55)
+    for side in (-1, 1):
+        for idx, y in enumerate((-10.0, -3.4, 3.4, 10.0)):
+            tuscan_column("LoggiaEnd_" + str(side) + "_" + str(idx), side * 25.6, y, 6.0, 9.2, 0.50)
+
+    # Symmetric triangular gable ends sit above the stone loggia.
+    for side in (-1, 1):
+        y0 = side * 17.08
+        y1 = side * 16.52
+        ring0 = [(-10.7, y0, 15.73), (10.7, y0, 15.73), (0.0, y0, 18.0)]
+        ring1 = [(-10.7, y1, 15.73), (10.7, y1, 15.73), (0.0, y1, 18.0)]
+        add_loft("ClassicalGable_" + str(side), [ring0, ring1], mat=trim,
+                 smooth=False, parent=root, uv=None)
+
+    # Cornice and the brick waterwheel frieze visible beneath the outer roof line.
+    for idx, x in enumerate([v * 1.05 for v in range(-23, 24, 2)]):
+        for side in (-1, 1):
+            add_box("WaterwheelFront_" + str(idx) + "_" + str(side), (0.34, 0.20, 0.42),
+                    (x, side * 15.05, 15.52), mat=red_brick if idx % 2 else trim, parent=root, uv=None)
+    for idx, y in enumerate([v * 1.0 for v in range(-13, 14, 2)]):
+        for side in (-1, 1):
+            add_box("WaterwheelSide_" + str(idx) + "_" + str(side), (0.20, 0.34, 0.42),
+                    (side * 25.5, y, 15.52), mat=red_brick if idx % 2 else trim, parent=root, uv=None)
+    add_box("MainCornice", (53.3, 33.0, 0.62), loc=(0, 0, 15.95),
+            mat=trim, bevel=0.11, parent=root, uv=None)
+    add_box("TerracottaRoofEdge", (54.0, 33.7, 0.42), loc=(0, 0, 16.39),
+            mat=red_brick, bevel=0.08, parent=root, uv_scale=0.12)
+
+    # Low octagonal roof tiers, octagonal lantern drum and eight-ribbed red dome.
+    oct_phase = math.pi / 8.0
+    for tier, (radius, z, height) in enumerate(((16.3, 16.62, 0.62), (14.3, 17.23, 0.62), (12.5, 17.84, 0.72))):
+        add_cyl("OctagonalRoofTier_" + str(tier), radius, height, segments=8,
+                loc=(0, 0, z), mat=dome_tile if tier == 2 else red_brick,
+                smooth=False, parent=root, uv_scale=(8.0, 0.14))
+        add_cyl("OctagonalTierTrim_" + str(tier), radius + 0.28, 0.16, segments=8,
+                loc=(0, 0, z - height * 0.5 + 0.12), mat=trim, smooth=False, parent=root, uv=None)
+
+    drum_radius = 10.7
+    drum_base, drum_top = 18.55, 21.05
+    add_cyl("OctagonalDomeDrum", drum_radius, drum_top - drum_base, segments=8,
+            loc=(0, 0, (drum_base + drum_top) * 0.5), mat=facade, smooth=False,
+            parent=root, uv="cyl", uv_scale=(8.0, 0.11))
+    for idx in range(8):
+        angle = oct_phase + idx * math.pi / 4.0
+        x, y = math.cos(angle) * drum_radius * 0.985, math.sin(angle) * drum_radius * 0.985
+        add_cyl("DrumPilaster_" + str(idx), 0.26, drum_top - drum_base - 0.22, segments=12,
+                loc=(x, y, (drum_base + drum_top) * 0.5), mat=trim, parent=root, uv=None)
+        face_angle = angle + math.pi / 4.0
+        nx, ny = math.cos(face_angle), math.sin(face_angle)
+        tangent = (-ny, nx)
+        center_x, center_y = nx * (drum_radius * 0.92), ny * (drum_radius * 0.92)
+        win_angle = face_angle + math.pi * 0.5
+        wx, wy = tangent[0] * 1.15, tangent[1] * 1.15
+        add_box("DrumRecess_" + str(idx), (1.95, 0.16, 2.05),
+                (center_x, center_y, 19.72), rot=(0, 0, win_angle), mat=trim_shadow, parent=root, uv=None)
+        add_box("DrumWindow_" + str(idx), (1.30, 0.12, 1.72),
+                (center_x + wx * 0.08, center_y + wy * 0.08, 19.76), rot=(0, 0, win_angle), mat=glass, parent=root, uv=None)
+        add_box("DrumMullion_" + str(idx), (0.08, 0.17, 1.66),
+                (center_x + wx * 0.16, center_y + wy * 0.16, 19.76), rot=(0, 0, win_angle), mat=timber, parent=root, uv=None)
+    add_cyl("DomeDrumCornice", drum_radius + 0.58, 0.38, segments=8,
+            loc=(0, 0, drum_top + 0.08), mat=trim, smooth=False, parent=root, uv=None)
 
     dome_rings = []
-    for k in range(8):
-        t = k / 7.0
-        # Classic curved octagonal dome profile
-        ang_el = t * (math.pi * 0.47)
-        rad = drum_r * 1.05 * math.cos(ang_el)
-        z = 20.0 + 10.8 * math.sin(ang_el)
+    dome_top = 26.2
+    dome_height = dome_top - (drum_top + 0.27)
+    for ring in range(13):
+        t = ring / 12.0
+        ring_radius = drum_radius * math.cos(t * math.pi * 0.5)
+        ring_z = dome_top - dome_height + dome_height * math.sin(t * math.pi * 0.5)
         dome_rings.append([
-            (math.cos(i * math.pi / 4 + math.pi / 8) * rad, math.sin(i * math.pi / 4 + math.pi / 8) * rad, z)
-            for i in range(n_oct)
+            (math.cos(2 * math.pi * idx / 32.0) * ring_radius,
+             math.sin(2 * math.pi * idx / 32.0) * ring_radius, ring_z)
+            for idx in range(32)
         ])
-    add_loft("RedOctDome", dome_rings, mat=dome_red, smooth=False, parent=root, uv="cyl", uv_scale=(6.0, 0.14))
+    add_loft("CrimsonHemisphericalDome", dome_rings, mat=dome_tile,
+             cap_bottom=False, cap_top=True, smooth=True, parent=root, uv="cyl", uv_scale=(12.0, 0.20))
+    rib_mat = make_mat("bagua_dome_ribs", 0x9c3028, roughness=0.45)
+    for idx in range(8):
+        point = 2 * math.pi * idx / 8.0
+        pts = []
+        for ring in range(12):
+            t = ring / 12.0
+            radius = (drum_radius + 0.10) * math.cos(t * math.pi * 0.5)
+            z = dome_top - dome_height + dome_height * math.sin(t * math.pi * 0.5)
+            pts.append((math.cos(point) * radius, math.sin(point) * radius, z))
+        pts.append((0.0, 0.0, dome_top))
+        add_tube("DomeRib_" + str(idx), pts, radius=0.12, segments=5, mat=rib_mat, parent=root)
 
-    # White corner ribs on the 8 octagonal edges
-    for i in range(n_oct):
-        pts = [(r[i][0] * 1.025, r[i][1] * 1.025, r[i][2]) for r in dome_rings]
-        add_tube(f"DomeRib_{i}", pts, radius=0.28, segments=6, mat=rib_white, parent=root)
+    add_cyl("DomeFinialFoot", 0.34, 0.15, segments=12, loc=(0, 0, 26.25), mat=trim, parent=root, uv=None)
+    add_cyl("DomeFinial", 0.075, 0.40, segments=10, loc=(0, 0, 26.40), mat=finial, r_top=0.025, parent=root, uv=None)
 
-    # Top cupola lantern & spire
-    add_cyl("Cupola", 2.1, 2.4, segments=8, loc=(0, 0, 31.6), mat=col_white, smooth=False, parent=root)
-    add_cyl("CupolaRoof", 2.4, 2.6, segments=8, loc=(0, 0, 33.9), mat=dome_red, r_top=0.15, smooth=False, parent=root)
-    add_cyl("Finial", 0.2, 2.2, segments=8, loc=(0, 0, 36.1), mat=gold_spire, r_top=0.04, parent=root)
+    meshes = [obj for obj in root.children if obj.type == "MESH"]
+    if len(meshes) > 1:
+        bpy.ops.object.select_all(action="DESELECT")
+        for obj in meshes:
+            obj.select_set(True)
+        bpy.context.view_layer.objects.active = meshes[0]
+        bpy.ops.object.join()
+        bpy.context.view_layer.objects.active.name = "BaguaArchitecture"
 
     info = export_glb(os.path.join(OUT_DIR, "bagua_building.glb"))
+    info["referenceDimensions"] = {"facadeWidthMeters": 53.3, "depthMeters": 33.0, "overallHeightMeters": 26.6}
     info.update({
         "id": "bagua_building",
         "name": "八卦楼（鼓浪屿风琴博物馆）",
@@ -254,7 +381,7 @@ def build_bagua_building():
         "rotY": math.radians(46.0),
         "visRadius": 14000,
         "replaceZones": [[-3721, 7738, 38]],
-        "source": "OSM way/164652578 锚定 + Blender 5.1 程序化建模",
+        "source": "OSM way/164652578 footprint + 53.3 x 33 x 26.6 m measured dimensions and architectural details from Southeast Network/Xiamen Daily (https://xm.fjsen.com/wap/2024-09/26/content_31744720_0.htm) + Wikimedia Commons CC0 photograph (https://commons.wikimedia.org/wiki/File:%E8%BF%9C%E7%9C%BA%E5%85%AB%E5%8D%A6%E6%A5%BC001.jpg); original Blender geometry",
     })
     return info
 

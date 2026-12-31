@@ -56,8 +56,8 @@ export class Weather {
     sc.left = -nearR; sc.right = nearR; sc.top = nearR; sc.bottom = -nearR;
     sc.near = 20; sc.far = 950;
     sc.updateProjectionMatrix();
-    this.sun.shadow.bias = -0.00042;
-    this.sun.shadow.normalBias = 0.11;
+    this.sun.shadow.bias = -0.000065;
+    this.sun.shadow.normalBias = 0.046;
     if (!enabled || this.sun.shadow.mapSize.x !== size) {
       this.sun.shadow.mapSize.set(size, size);
       this.sun.shadow.map?.dispose();
@@ -80,7 +80,7 @@ export class Weather {
       this.sunFar.shadow.map = null;
       env.uShadowMapFar.value = defaultShadowMap;
     }
-    env.uShadowInfo.value.set(enabled ? 1 : 0, size, 0.00072, 0.11);
+    env.uShadowInfo.value.set(enabled ? 1 : 0, size, 0.000075, 0.048);
     env.uShadowInfoFar.value.set(enabled ? 1 : 0, farSize, 0.00125, 0.32);
   }
 
@@ -190,7 +190,7 @@ export class Weather {
     };
     snapCascade(this.sun, this.shadowRadius, this.shadowSize, 420);
     this.sun.color.copy(env.uSunColor.value); this.sun.intensity = Math.PI;
-    this.hemi.color.copy(env.uAmbSky.value); this.hemi.groundColor.copy(env.uAmbGround.value); this.hemi.intensity = Math.PI;
+    this.hemi.color.copy(env.uAmbSky.value); this.hemi.groundColor.copy(env.uAmbGround.value); this.hemi.intensity = Math.PI * (0.63 + this.night * 0.37);
     const shStrength = this.shadowEnabled ? (1 - this.night * 0.85) * (1 - p.overcast * 0.72) * (1 - p.cover * 0.12) : 0;
     this.sun.castShadow = shStrength > 0.04 && camPos.y < 650;
     const farActive = shStrength > 0.04 && camPos.y < 420;
@@ -212,7 +212,7 @@ export class Weather {
       env.uShadowMatFar.value.copy(this.sunFar.shadow.matrix);
     }
     if (farActive && this.sunFar.shadow.map) env.uShadowMapFar.value = this.sunFar.shadow.map.texture;
-    env.uShadowInfo.value.set(this.sun.castShadow && this.sun.shadow.map ? shStrength : 0, this.shadowSize, 0.00072, 0.11);
+    env.uShadowInfo.value.set(this.sun.castShadow && this.sun.shadow.map ? shStrength : 0, this.shadowSize, 0.000075, 0.048);
     env.uShadowInfoFar.value.set(farActive && this.farValid && this.sunFar.shadow.map ? shStrength : 0, this.shadowSizeFar, 0.00125, 0.32);
   }
 

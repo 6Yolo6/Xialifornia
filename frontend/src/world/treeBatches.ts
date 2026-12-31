@@ -20,6 +20,46 @@ function swapInstances(matrices: Float32Array, colors: Float32Array | null, firs
   }
 }
 
+const instanceMatrix = new THREE.Matrix4();
+const instanceBounds = new THREE.Sphere();
+
+// Lamp and far-tree batches use world-space transforms and never cast shadows.
+// Partition only the eligible prefix: the tail can hold detailed trees for the next LOD update.
+export function cullInstances(mesh: THREE.InstancedMesh, frustum?: THREE.Frustum, count = mesh.instanceMatrix.count) {
+  mesh.count = count;
+  mesh.visible = count > 0;
+  if (!count || !frustum) return;
+  if (mesh.boundingSphere && !frustum.intersectsSphere(mesh.boundingSphere)) {
+    mesh.count = 0;
+    mesh.visible = false;
+    return;
+  }
+  if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+  const localBounds = mesh.geometry.boundingSphere!;
+  const matrices = mesh.instanceMatrix.array as Float32Array;
+  const colors = mesh.instanceColor ? mesh.instanceColor.array as Float32Array : null;
+  const inView = (index: number) => {
+    mesh.getMatrixAt(index, instanceMatrix);
+    instanceBounds.copy(localBounds).applyMatrix4(instanceMatrix);
+    // TREE_V displaces the proxy crowns by up to 1.13 m at 31 m/s. Leave room for rounding.
+    instanceBounds.radius += 2;
+    return frustum.intersectsSphere(instanceBounds);
+  };
+  let changed = false;
+  for (let first = 0; first < mesh.count; first++) {
+    if (inView(first)) continue;
+    do { mesh.count--; } while (mesh.count > first && !inView(mesh.count));
+    if (mesh.count === first) break;
+    swapInstances(matrices, colors, first, mesh.count);
+    changed = true;
+  }
+  mesh.visible = mesh.count > 0;
+  if (changed) {
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }
+}
+
 function distanceSquared(matrices: Float32Array, index: number, camera: THREE.Vector3) {
   const offset = index * 16 + 12;
   const east = matrices[offset] - camera.x;
@@ -33,9 +73,11 @@ export class TreeBatch {
   private near?: THREE.InstancedMesh;
   private readonly lastCamera = new THREE.Vector3(Infinity, Infinity, Infinity);
   private readonly count: number;
+  private farCount: number;
 
   constructor(private detail: THREE.BufferGeometry, proxy: THREE.BufferGeometry, material: THREE.Material, count: number) {
     this.count = count;
+    this.farCount = count;
     this.far = new THREE.InstancedMesh(proxy, material, count);
     this.far.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     // Pre-allocate instanceColor so far & near LODs share synced per-tree subtropical tinting
@@ -43,28 +85,34 @@ export class TreeBatch {
     this.far.instanceColor.setUsage(THREE.DynamicDrawUsage);
   }
 
-  update(camera: THREE.Vector3, shadows: boolean) {
+  update(camera: THREE.Vector3, shadows: boolean, frustum?: THREE.Frustum) {
     if (this.near) this.near.castShadow = shadows;
-    if (this.lastCamera.distanceToSquared(camera) < 12 * 12) return;
-    this.lastCamera.copy(camera);
+    if (this.lastCamera.distanceToSquared(camera) >= 12 * 12) {
+      this.lastCamera.copy(camera);
+      this.updateLod(camera, shadows);
+    }
+    // A stationary camera can still turn or zoom. Visibility is independent of LOD hysteresis.
+    cullInstances(this.far, frustum, this.farCount);
+  }
+
+  private updateLod(camera: THREE.Vector3, shadows: boolean) {
     const far = this.far;
     const bounds = far.boundingSphere!;
-    if (far.count === this.count && bounds.center.distanceToSquared(camera) > (bounds.radius + 280) ** 2) return;
+    if (this.farCount === this.count && bounds.center.distanceToSquared(camera) > (bounds.radius + 280) ** 2) return;
     const matrices = far.instanceMatrix.array as Float32Array;
     const colors = far.instanceColor ? (far.instanceColor.array as Float32Array) : null;
     let changed = false;
-    for (let index = far.count; index < this.count; index++) {
+    for (let index = this.farCount; index < this.count; index++) {
       if (distanceSquared(matrices, index, camera) <= 330 * 330) continue;
-      swapInstances(matrices, colors, index, far.count++);
+      swapInstances(matrices, colors, index, this.farCount++);
       changed = true;
     }
-    for (let index = far.count - 1; index >= 0; index--) {
+    for (let index = this.farCount - 1; index >= 0; index--) {
       if (distanceSquared(matrices, index, camera) >= 270 * 270) continue;
-      swapInstances(matrices, colors, index, --far.count);
+      swapInstances(matrices, colors, index, --this.farCount);
       changed = true;
     }
     if (!changed) return;
-    far.visible = far.count > 0;
     far.instanceMatrix.needsUpdate = true;
     if (far.instanceColor) far.instanceColor.needsUpdate = true;
     if (!this.near) {
@@ -77,16 +125,16 @@ export class TreeBatch {
       far.parent!.add(this.near);
     }
     const near = this.near;
-    near.count = this.count - far.count;
+    near.count = this.count - this.farCount;
     near.visible = near.count > 0;
     near.castShadow = shadows;
     if (!near.visible) return;
-    near.instanceMatrix.array.set(matrices.subarray(far.count * 16));
+    near.instanceMatrix.array.set(matrices.subarray(this.farCount * 16));
     near.instanceMatrix.clearUpdateRanges();
     near.instanceMatrix.addUpdateRange(0, near.count * 16);
     near.instanceMatrix.needsUpdate = true;
     if (colors && near.instanceColor) {
-      near.instanceColor.array.set(colors.subarray(far.count * 3));
+      near.instanceColor.array.set(colors.subarray(this.farCount * 3));
       near.instanceColor.clearUpdateRanges();
       near.instanceColor.addUpdateRange(0, near.count * 3);
       near.instanceColor.needsUpdate = true;

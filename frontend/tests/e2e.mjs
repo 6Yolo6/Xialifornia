@@ -565,7 +565,8 @@ await test("ui", "C. 海面动态 / 地图与 UI", async (r) => {
 const errs = logs.filter((l) => l.startsWith("[pageerror]") || l.startsWith("[error]"));
 const env0 = await ev(() => { const g = window.__xl, gl = g.renderer.getContext(), e = gl.getExtension("WEBGL_debug_renderer_info"); return { renderer: e ? gl.getParameter(e.UNMASKED_RENDERER_WEBGL) : "?", ua: navigator.userAgent, osm: g.world.city.meta.osm }; }).catch(() => ({}));
 const report = { generatedAt: new Date().toISOString(), quality: QUALITY, viewport: "1600x900", env: env0, filter: only, passed: results.filter((r) => r.pass).length, total: results.length, results, consoleErrors: errs.slice(0, 40) };
-const outDir = path.resolve("../docs"); const tag = only.length ? "-partial" : "";
+const outDir = path.resolve(process.env.XL_REPORT_DIR || "../docs"); const tag = only.length ? "-partial" : "";
+fs.mkdirSync(outDir, { recursive: true });
 fs.writeFileSync(path.join(outDir, `acceptance-report${tag}.json`), JSON.stringify(report, null, 1));
 console.log("\n==== 验收结果 ====");
 for (const r of results) console.log(`${r.pass ? "PASS" : "FAIL"}  ${r.name}  (${r.seconds}s)${r.pass ? "" : "\n      " + r.error}`);

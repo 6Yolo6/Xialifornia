@@ -114,11 +114,33 @@ export const MAT = {
 };
 // 把一个由多材质小网格组成的模型合并为单个顶点色几何（可实例化）
 export function mergeGroup(group: THREE.Object3D): THREE.BufferGeometry {
-  group.updateMatrixWorld(true); const pos: number[] = [], nor: number[] = [], col: number[] = [], nm = new THREE.Matrix3();
-  group.traverse((o) => { const m = o as THREE.Mesh; if (!m.isMesh) return; const g = (m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone()); g.applyMatrix4(m.matrixWorld); nm.getNormalMatrix(m.matrixWorld);
-    const mt = m.material as THREE.MeshLambertMaterial, c = mt.color ?? new THREE.Color(1, 1, 1), e = mt.emissive ?? new THREE.Color(0, 0, 0), p = g.attributes.position.array, q = g.attributes.normal?.array;
-    for (let i = 0; i < p.length; i += 3) { pos.push(p[i], p[i + 1], p[i + 2]); if (q) nor.push(q[i], q[i + 1], q[i + 2]); else nor.push(0, 1, 0); col.push(Math.min(1, c.r + e.r * 0.5), Math.min(1, c.g + e.g * 0.5), Math.min(1, c.b + e.b * 0.5)); } });
-  const out = new THREE.BufferGeometry(); out.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); out.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3)); out.setAttribute("color", new THREE.Float32BufferAttribute(col, 3)); return out;
+  group.updateMatrixWorld(true);
+  const positions: number[] = [], normals: number[] = [], colors: number[] = [];
+  group.traverse(node => {
+    if (!(node instanceof THREE.Mesh)) return;
+    const g = node.geometry.index ? node.geometry.toNonIndexed() : node.geometry.clone();
+    g.applyMatrix4(node.matrixWorld);
+    const material = node.material as THREE.MeshLambertMaterial;
+    const color = material.color ?? new THREE.Color();
+    const emission = material.emissive ?? new THREE.Color(0);
+    const { position, normal } = g.attributes;
+    const tint = material.vertexColors ? g.attributes.color : null;
+    for (let i = 0; i < position.count; i++) {
+      positions.push(position.getX(i), position.getY(i), position.getZ(i));
+      if (normal) normals.push(normal.getX(i), normal.getY(i), normal.getZ(i));
+      else normals.push(0, 1, 0);
+      colors.push(
+        Math.min(1, color.r * (tint?.getX(i) ?? 1) + emission.r * 0.5),
+        Math.min(1, color.g * (tint?.getY(i) ?? 1) + emission.g * 0.5),
+        Math.min(1, color.b * (tint?.getZ(i) ?? 1) + emission.b * 0.5),
+      );
+    }
+  });
+  const out = new THREE.BufferGeometry();
+  out.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  out.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  out.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  return out;
 }
 // 室内补光：玩家位于室内地板（站厅/航站楼/房间）时开启的环境光
 export const interiorLight = new THREE.AmbientLight(0xfff3e2, 0);

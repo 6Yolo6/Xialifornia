@@ -45,6 +45,38 @@ export class Sharing {
     g.addInteract({ id: "sharelock", pos: new THREE.Vector3(), r: 4.5, key: "KeyF", prompt: () => { const r = this.rental; return r && !g.vehicles.current ? `F 锁车还车（${this.inZone(r.v.pos.x, r.v.pos.z) ? "停放点内" : `不在停放点，加收调度费 ¥${S.outOfZoneFee}`}）· 已用 ${Math.ceil(r.sec / 60)} 分钟` : null; }, act: () => this.end() });
   }
 
+  // 在停放架局部坐标里裁剪附近路段。把架身按路面半宽外扩，保守留出路口空间。
+  private crossesRoad(x: number, y: number, z: number, dx: number, dz: number): boolean {
+    const w = this.g.world, S = CONFIG.sharing;
+    const reach = Math.hypot(S.dockHalfLength, S.dockHalfWidth);
+    let blocked = false;
+    // 路网索引已为线段预留 24 m，查询架身覆盖的网格即可。
+    w.segmentsIn(x - reach, z - reach, x + reach, z + reach, (way, ax, az, bx, bz, ay, by) => {
+      const cls = w.wayClass[way];
+      if (blocked || cls > 9) return;
+      ax -= x; az -= z; bx -= x; bz -= z;
+      // 跨层也保留站点中心的平面净距，防止地图选点吸附到桥面或隧道。
+      const vx = bx - ax, vz = bz - az, hw = w.wayWidth[way] / 16;
+      const t = Math.max(0, Math.min(1, -(ax * vx + az * vz) / (vx * vx + vz * vz || 1)));
+      const gap = hw + (cls <= 6 ? 1.2 : 0.6);
+      if ((ax + t * vx) ** 2 + (az + t * vz) ** 2 < gap * gap) { blocked = true; return; }
+      const halfRoad = (cls <= 6 ? hw : w.deckHalfWidth(way)) + 0.15;
+      let lo = 0, hi = 1;
+      const clip = (a: number, b: number, half: number) => {
+        const d = b - a;
+        if (Math.abs(d) < 1e-9) return Math.abs(a) <= half;
+        const t0 = (-half - a) / d, t1 = (half - a) / d;
+        lo = Math.max(lo, Math.min(t0, t1));
+        hi = Math.min(hi, Math.max(t0, t1));
+        return lo <= hi;
+      };
+      blocked = clip(ax * dx + az * dz, bx * dx + bz * dz, S.dockHalfLength + halfRoad)
+        && clip(ax * dz - az * dx, bx * dz - bz * dx, S.dockHalfWidth + halfRoad)
+        && clip(ay - y, by - y, S.dockCollisionHeight);
+    });
+    return blocked;
+  }
+
   // ---------- 停放点生成（全部由数据管线中的真实坐标派生，不新增坐标）
   private generate() {
     const g = this.g, w = g.world, city = w.city, S = CONFIG.sharing, sea = 1, taken = new Map<number, number[][]>();
@@ -60,12 +92,13 @@ export class Sharing {
       const off = w.wayWidth[hit.way] / 16 + 2.4;
       for (const side of [1, -1]) {
         const x = hit.x + hit.dz * off * side, z = hit.z - hit.dx * off * side, d = w.districtAt(x, z);
-        if (!d || d === "gulangyu" || w.heightAt(x, z) < sea + 0.4 || !free(x, z)) continue;
-        let clear = true; for (const lim of [6, 9]) { const o = w.nearestRoad(x, z, null, 14, (way) => w.wayClass[way] <= lim && (lim === 9 ? w.wayClass[way] > 6 : true)); if (o && o.dist < w.wayWidth[o.way] / 16 + (lim === 6 ? 1.2 : 0.6)) clear = false; } if (!clear) continue;
-        const p = { x, z }; if (w.collide(p, 4.2)) continue;
-        const k = Math.floor(x / S.dockSpacing) * 100003 + Math.floor(z / S.dockSpacing); (taken.get(k) ?? taken.set(k, []).get(k)!).push([x, z]);
         const h0 = w.heightAt(x, z);
-        const dock: Dock = { id: this.docks.length, name: c.name, x, y: g.groundAt(x, z, h0 + 0.3), z, yaw: Math.atan2(hit.dx, hit.dz), face: Math.atan2(hit.dx, hit.dz) - (side * Math.PI) / 2, src: `${c.src} · 吸附到${w.wayLabel(hit.way) || "道路"}旁`, district: d };
+        if (!d || d === "gulangyu" || h0 < sea + 0.4 || !free(x, z)) continue;
+        const p = { x, z }; if (w.collide(p, 4.2)) continue;
+        const y = g.groundAt(x, z, h0 + 0.3);
+        if (this.crossesRoad(x, y, z, hit.dx, hit.dz)) continue;
+        const k = Math.floor(x / S.dockSpacing) * 100003 + Math.floor(z / S.dockSpacing); (taken.get(k) ?? taken.set(k, []).get(k)!).push([x, z]);
+        const dock: Dock = { id: this.docks.length, name: c.name, x, y, z, yaw: Math.atan2(hit.dx, hit.dz), face: Math.atan2(hit.dx, hit.dz) - (side * Math.PI) / 2, src: `${c.src} · 吸附到${w.wayLabel(hit.way) || "道路"}旁`, district: d };
         this.docks.push(dock); const gk = Math.floor(x / CELL) * 100003 + Math.floor(z / CELL); (this.grid.get(gk) ?? this.grid.set(gk, []).get(gk)!).push(dock);
         break;
       }

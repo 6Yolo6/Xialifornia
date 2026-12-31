@@ -153,7 +153,7 @@ export class Game {
       const useAo = !this.isMobile && (q === "high" || q === "ultra");
       this.initComposer(useAo);
       if (this.gtaoPass) {
-        this.gtaoPass.material.uniforms.uStrength.value = q === "ultra" ? 0.62 : 0.48;
+        this.gtaoPass.material.uniforms.uStrength.value = q === "ultra" ? 1.05 : 0.86;
       }
       if (this.gradingPass) {
         this.gradingPass.material.uniforms.uFxaa.value = this.composer!.renderTarget2.samples === 0 ? 1 : 0;
@@ -439,7 +439,8 @@ export class Game {
     }
     const cp = this.camera.position;
     const Q = QUALITY[this.quality];
-    const wantNear = cp.y > 160 ? Math.min(48, 0.75 + (cp.y - 160) * 0.0065) : 0.75;
+    const subjectDistance = dc ? Math.hypot(dc[0] - dc[3], dc[1] - dc[4], dc[2] - dc[5]) : Infinity;
+    const wantNear = subjectDistance < 1.5 ? 0.22 : Math.min(48, 0.75 + Math.max(0, cp.y - 160) * 0.0065);
     const wantFar = Math.max(Q.viewDistance * 1.18, cp.y * 5.6 + 34000);
     if (Math.abs(this.camera.far - wantFar) > 800 || Math.abs(this.camera.near - wantNear) > 0.25) {
       this.camera.near = wantNear; this.camera.far = wantFar; this.camera.updateProjectionMatrix();
@@ -455,7 +456,7 @@ export class Game {
     } else {
       env.uHeadOn.value = 0;
     }
-    this.terrain.update(cp); this.ocean.update(cp); this.sky.update(this.camera); this.chunks.update(cp, p.pos.x, p.pos.z); this.rain.update(simDt, this.camera, this.weather.cur.rain);
+    this.ocean.update(cp); this.sky.update(this.camera); this.rain.update(simDt, this.camera, this.weather.cur.rain);
     this.vehicles.updateVfx(simDt);
     // 速度与氮气动态 FOV 拉伸（58° -> 69°），显著增强竞速沉浸感
     const targetFov = cur && !dc ? 58 + Math.min(6, Math.max(0, (Math.abs(cur.speed) - 18) / 40) * 6) + this.vehicles.boostFactor * 5.2 : 58;
@@ -463,7 +464,11 @@ export class Game {
       this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, simDt * 6.5);
       this.camera.updateProjectionMatrix();
     }
-    (this.scene.fog as THREE.FogExp2).color.copy(env.uFogColor.value); (this.scene.fog as THREE.FogExp2).density = env.uFogDensity.value;
+    const viewFrustum = this.terrain.update(this.camera);
+    this.chunks.update(cp, p.pos.x, p.pos.z, viewFrustum);
+    this.sys.crowd?.prepareView(viewFrustum);
+    this.sys.traffic?.prepareView(viewFrustum);
+    (this.scene.fog as THREE.FogExp2).color.copy(env.uFogColor.value); (this.scene.fog as THREE.FogExp2).density = env.uFogDensity.value + 0.00022 * (1 - this.weather.night);
     this.renderer.toneMappingExposure = this.weather.exposure;
     this.scene.environmentIntensity = 0.34 + (1 - this.weather.night) * 0.88 * (1 - this.weather.cur.overcast * 0.38);
     this.skyEnv?.update(this.scene, simDt, env.uSunDir.value, env.uSunColor.value, env.uAmbSky.value, env.uFogColor.value, this.weather.night, this.weather.cur.overcast);
@@ -474,7 +479,13 @@ export class Game {
         this.bloomPass.strength = 0.11 + duskBoost * 0.18;
         this.bloomPass.threshold = 1.16 - duskBoost * 0.14;
       }
-      this.gtaoPass?.syncCamera(this.camera);
+      if (this.gtaoPass) {
+        // Focus on the camera target, with a deep field for first-person travel and driving.
+        let focus = 0;
+        if (dc) focus = subjectDistance;
+        else if (!cam && !p.firstPerson && !cur) focus = cp.distanceTo(this.camTargetTmp);
+        this.gtaoPass.syncCamera(this.camera, focus);
+      }
       if (this.gradingPass) {
         const gu = this.gradingPass.material.uniforms;
         gu.uExposure.value = this.weather.exposure;

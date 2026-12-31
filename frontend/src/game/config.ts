@@ -24,8 +24,8 @@ export interface QualityPreset {
 export const QUALITY: Record<QualityKey, QualityPreset> = {
   low: { label: "低", pixelRatio: 0.75, nearRadius: 1350, farRadius: 3800, terrainLevels: 6, terrainGrid: 64, cloudSteps: 0, oceanDetail: 1, rainCount: 2000, trafficCount: 14, npcCount: 20, shadows: false, shadowSize: 1024, shadowRadius: 75, bloom: false, treeDensity: 0.35, viewDistance: 24000 },
   medium: { label: "中", pixelRatio: 0.9, nearRadius: 1950, farRadius: 5200, terrainLevels: 7, terrainGrid: 88, cloudSteps: 6, oceanDetail: 2, rainCount: 4500, trafficCount: 24, npcCount: 38, shadows: true, shadowSize: 1024, shadowRadius: 95, bloom: true, treeDensity: 0.62, viewDistance: 36000 },
-  high: { label: "高", pixelRatio: 1, nearRadius: 2450, farRadius: 6400, terrainLevels: 7, terrainGrid: 112, cloudSteps: 9, oceanDetail: 3, rainCount: 7500, trafficCount: 36, npcCount: 58, shadows: true, shadowSize: 2048, shadowRadius: 125, bloom: true, treeDensity: 0.82, viewDistance: 50000 },
-  ultra: { label: "极高", pixelRatio: 1.2, nearRadius: 3400, farRadius: 8200, terrainLevels: 8, terrainGrid: 144, cloudSteps: 14, oceanDetail: 3, rainCount: 12000, trafficCount: 52, npcCount: 84, shadows: true, shadowSize: 2048, shadowRadius: 160, bloom: true, treeDensity: 1, viewDistance: 68000 },
+  high: { label: "高", pixelRatio: 1, nearRadius: 2450, farRadius: 6400, terrainLevels: 7, terrainGrid: 112, cloudSteps: 9, oceanDetail: 3, rainCount: 7500, trafficCount: 36, npcCount: 58, shadows: true, shadowSize: 2048, shadowRadius: 66, bloom: true, treeDensity: 0.82, viewDistance: 50000 },
+  ultra: { label: "极高", pixelRatio: 1.2, nearRadius: 3400, farRadius: 8200, terrainLevels: 8, terrainGrid: 144, cloudSteps: 14, oceanDetail: 3, rainCount: 12000, trafficCount: 52, npcCount: 84, shadows: true, shadowSize: 2048, shadowRadius: 72, bloom: true, treeDensity: 1, viewDistance: 68000 },
 };
 
 export const CONFIG = {
@@ -73,6 +73,7 @@ export const CONFIG = {
     bicycle: { name: "共享单车", color: 0x12c4a4, start: 1.5, includedMin: 15, blockMin: 15, perBlock: 1.5 },
     ebike: { name: "共享电动车", color: 0xff7a1a, start: 2.5, includedMin: 10, blockMin: 5, perBlock: 1 },
     outOfZoneFee: 5, minBalance: 5, dockSpacing: 280, snapDist: 140, showRadius: 520, zoneRadius: 26, autoLockDist: 400, bikesPerDock: 4, ebikesPerDock: 3,
+    dockHalfLength: 3.8, dockHalfWidth: 1.15, dockCollisionHeight: 2.4,
   },
   music: { defaultVolume: 0.4, autoSwitchSec: 5, cacheMaxMB: 300 },
   metro: { cruise: 22, dwell: 9, headwaySec: 55, fare: [2, 7] as [number, number], platformDepth: 14 },

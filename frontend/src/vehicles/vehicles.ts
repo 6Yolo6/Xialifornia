@@ -8,12 +8,18 @@ import type { Game } from "../game/Game";
 import { makeVehicle, VehicleKind } from "../characters/models";
 import { upgradeGroup } from "../city/assets";
 import { CollisionResult, DeckConstrainResult, F } from "../world/WorldData";
+import { contactPlane, contactShade, bikePlane, bikeShade } from "./contact";
 import { VehicleVFX } from "./vfx";
 
 const GLB_VEHICLES = new Set<VehicleKind>(["bicycle", "ebike", "van", "car"]);
 
 export class Vehicle {
   mesh: THREE.Group; pos = new THREE.Vector3(); yaw = 0; speed = 0; latSpeed = 0; vy = 0; steer = 0; battery = 1; odo = 0; cargo = 0;
+  // Local shift of the loaded GLB, including its saddle and handlebars.
+  modelOffsetY?: number;
+  contact?: THREE.Mesh;
+  private readonly contactRotation = new THREE.Euler(0, 0, 0, "YXZ");
+  private readonly inverseRotation = new THREE.Quaternion();
   spec: (typeof CONFIG.vehicles)[VehicleKind]; onRoad = true; roadCheck = 0; pitch = 0; roadRoll = 0; suspPitch = 0; suspRoll = 0;
   suspHeave = 0; suspHeaveVel = 0; suspPitchVel = 0; suspRollVel = 0; slipAngle = 0; bumpPhase = 0;
   drifting = false; braking = false; blocked = ""; blockedCooldown = 0;
@@ -40,7 +46,13 @@ export class Vehicle {
     this.refreshParts();
     if (GLB_VEHICLES.has(kind)) {
       upgradeGroup(this.mesh, `/models/vehicles/${kind}.glb`, { paint: look?.color, hide: this.shared && kind === "ebike" ? ["DeliveryBox"] : undefined, mergeStatic: true }).then((ok) => {
-        if (ok) this.normalizeLocalBottom();
+        if (!ok) return;
+        this.normalizeLocalBottom();
+        if (kind === "car" || this.mode === "bike") {
+          this.contact = kind === "car" ? new THREE.Mesh(contactPlane, contactShade) : new THREE.Mesh(bikePlane, bikeShade);
+          this.mesh.add(this.contact);
+          this.syncContact();
+        }
       });
     }
   }
@@ -60,9 +72,17 @@ export class Vehicle {
       tmpBox.copy(m.geometry.boundingBox).applyMatrix4(rel);
       box.union(tmpBox);
     });
-    if (!box.isEmpty() && Math.abs(box.min.y) > 0.002 && Math.abs(box.min.y) < 1.5) {
-      for (const ch of this.mesh.children) ch.position.y -= box.min.y;
-    }
+    const bottom = Math.abs(box.min.y);
+    this.modelOffsetY = !box.isEmpty() && bottom > 0.002 && bottom < 1.5 ? -box.min.y : 0;
+    for (const ch of this.mesh.children) ch.position.y += this.modelOffsetY;
+  }
+  syncContact() {
+    if (!this.contact) return;
+    this.contact.visible = !this.airborne;
+    this.contact.quaternion.setFromEuler(this.contactRotation.set(-this.pitch, this.yaw, this.roadRoll));
+    const inv = this.inverseRotation.copy(this.mesh.quaternion).invert();
+    this.contact.quaternion.premultiply(inv);
+    this.contact.position.set(0, this.pos.y + 0.028 - this.mesh.position.y, 0).applyQuaternion(inv);
   }
   refreshParts() {
     const sig = this.mesh.children.length;
@@ -529,6 +549,7 @@ export class Vehicles {
       : 0;
     v.mesh.position.set(v.pos.x, v.pos.y + heave + tiltLift, v.pos.z);
     v.mesh.rotation.set(-v.pitch + v.suspPitch, v.yaw, v.roadRoll + v.suspRoll, "YXZ");
+    v.syncContact();
     v.refreshParts();
     if (v.brakeLightMats.length) {
       const hex = v.braking ? 0xff2626 : (v.kind === "sports" ? 0x8a1018 : 0x5c0c0c);
@@ -681,12 +702,12 @@ export class Vehicles {
     // 共享单车/电动车停放站（7.6 m × 2.3 m）实体碰撞，防止驾车直接穿棚
     const docks = g.sys.sharing?.near as { x: number; y: number; z: number; yaw: number }[] | undefined;
     if (docks) {
-      const dockHL = 3.8, dockHW = 1.15;
+      const { dockHalfLength: dockHL, dockHalfWidth: dockHW, dockCollisionHeight } = CONFIG.sharing;
       const dockLim = selfBroad + 4.2;
       const dockLim2 = dockLim * dockLim;
       for (let i = 0; i < docks.length; i++) {
         const d = docks[i];
-        if (Math.abs(d.y - curY) > 2.4) continue;
+        if (Math.abs(d.y - curY) > dockCollisionHeight) continue;
         const dx = p.x - d.x, dz = p.z - d.z;
         if (dx * dx + dz * dz > dockLim2) continue;
         const dfx = Math.sin(d.yaw), dfz = Math.cos(d.yaw);
@@ -742,7 +763,7 @@ export class Vehicles {
       for (let i = 0; i < docks.length; i++) {
         const d = docks[i];
         if (Math.abs(d.y - curY) > 2.2) continue;
-        pushCircleObb(d.x, d.z, d.yaw, 3.8, 1.15);
+        pushCircleObb(d.x, d.z, d.yaw, CONFIG.sharing.dockHalfLength, CONFIG.sharing.dockHalfWidth);
       }
     }
     return hit;

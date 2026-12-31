@@ -6,6 +6,7 @@ import type { QualityPreset } from "../game/config";
 import { env } from "../game/env";
 import { F } from "../world/WorldData";
 import { personInstancedGeometry } from "../characters/models";
+import { cullInstances } from "../world/treeBatches";
 import { upgradeInstanced } from "../city/assets";
 
 export type NpcKind = "commuter" | "tourist" | "student" | "jogger" | "beach" | "local" | "staff" | "traveller" | "rider" | "courier";
@@ -38,6 +39,7 @@ const UMBRELLA_COLS = [0x2a6fb8, 0xd84339, 0xf2b724, 0x268e6c, 0x404854, 0xe87ea
 
 export class Crowd {
   name = "crowd"; walkers: Walker[] = []; zones: Zone[] = []; count = 0; mix: Record<string, number> = {};
+  private readonly population: Record<NpcArchetype, number> = { casual: 0, commuter: 0, rider: 0, staff: 0 };
   private meshes: Record<NpcArchetype, THREE.InstancedMesh>; private umbrellaMesh: THREE.InstancedMesh; private maxPerPool = 180; private max = 420; private target = 40; private spawnT = 0; private m4 = new THREE.Matrix4(); private q = new THREE.Quaternion(); private e = new THREE.Euler(); private p = new THREE.Vector3(); private s = new THREE.Vector3(1, 1, 1); private c = new THREE.Color(); private hot: { x: number; z: number; night: boolean }[] = [];
   constructor(private g: Game) {
     const pools = {} as Record<NpcArchetype, THREE.InstancedMesh>;
@@ -64,6 +66,9 @@ export class Crowd {
     g.scene.add(this.umbrellaMesh);
     const lm = (k: string) => g.world.city.landmarks.find((l: any) => l.key === k);
     for (const k of ["zhongshan_road", "shapowei", "zengcuoan", "longtou_road", "baicheng", "twin_towers"]) { const l = lm(k); if (l) this.hot.push({ x: l.x, z: l.z, night: true }); }
+  }
+  prepareView(frustum: THREE.Frustum) {
+    for (const arch of ARCHETYPES) cullInstances(this.meshes[arch], frustum, this.population[arch]);
   }
   private isWater(x: number, z: number): boolean {
     const w = this.g.world;
@@ -131,7 +136,8 @@ export class Crowd {
     const curVeh = g.vehicles.current;
     const vehSpd = curVeh ? Math.abs(curVeh.speed) : 0;
     const fastPlayer = !!curVeh && vehSpd > 7.5;
-    const idx: Record<NpcArchetype, number> = { casual: 0, commuter: 0, rider: 0, staff: 0 };
+    const idx = this.population;
+    for (const arch of ARCHETYPES) idx[arch] = 0;
     const put = (kind: NpcKind, x: number, y: number, z: number, yaw: number, roll: number, pitch: number, col: number, umbSeed: number) => {
       const arch = KIND_ARCHETYPE[kind];
       const k = idx[arch];
@@ -194,7 +200,7 @@ export class Crowd {
       const dyaw = Math.atan2(Math.sin(wantYaw - a.yaw), Math.cos(wantYaw - a.yaw));
       a.yaw += dyaw * Math.min(1, dt * 8.5);
       const fleeing = a.fleeT > 0;
-      put(a.kind, a.x, a.y + Math.abs(Math.sin(a.ph)) * (fleeing ? 0.11 : 0.05), a.z, a.yaw, Math.sin(a.ph) * (fleeing ? 0.11 : 0.05), fleeing ? 0.16 : 0, a.col, (a.a + a.b) & 31);
+      put(a.kind, a.x, a.y + Math.abs(Math.sin(a.ph)) * (fleeing ? 0.035 : 0.012), a.z, a.yaw, Math.sin(a.ph) * (fleeing ? 0.11 : 0.05), fleeing ? 0.16 : 0, a.col, (a.a + a.b) & 31);
     }
     let ww = 0; for (let i = 0; i < this.walkers.length; i++) if (this.walkers[i].alive) this.walkers[ww++] = this.walkers[i]; this.walkers.length = ww;
     // 定点人群区（滨海区域过滤水体，杜绝浮在海面上）

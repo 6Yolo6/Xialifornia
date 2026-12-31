@@ -1,5 +1,6 @@
 // Blender 导出的 GLB 真实 3D 模型加载器、PBR 环境反射贴图、夜间灯光联动与替换区域定义。
 import * as THREE from "three";
+import { RGBELoader } from "three/examples/jsm/loaders/RGBELoader.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { mergeGroup } from "../game/kit";
@@ -167,6 +168,10 @@ function finalizeGlbScene(root: THREE.Group, opts: CloneOpts, inPlace: boolean):
         } else if (std.roughness > 0.72 && std.metalness < 0.12) {
           std.envMapIntensity = Math.min(std.envMapIntensity || 1.0, 0.78);
         }
+        if (std.name === "cabin_glass" || std.name === "optic_cover") {
+          std.depthWrite = false;
+          std.side = THREE.DoubleSide;
+        }
         if (opts.paint !== undefined && std.name.startsWith("body_paint")) {
           std.color.setHex(opts.paint);
         }
@@ -213,7 +218,7 @@ function finalizeGlbScene(root: THREE.Group, opts: CloneOpts, inPlace: boolean):
         if (mg) {
           mg.computeBoundingSphere();
           const mm = new THREE.Mesh(mg, mat);
-          mm.castShadow = true;
+          mm.castShadow = mat.name !== "cabin_glass" && mat.name !== "optic_cover";
           mm.receiveShadow = true;
           mm.frustumCulled = true;
           merged.add(mm);
@@ -316,6 +321,7 @@ export class DynamicSkyEnv {
   private envScene = new THREE.Scene();
   private skyMat: THREE.ShaderMaterial;
   private rt: THREE.WebGLRenderTarget | null = null;
+  private disposed = false;
   private lastEl = 999;
   private lastNight = -1;
   private lastOvercast = -1;
@@ -328,6 +334,8 @@ export class DynamicSkyEnv {
     this.skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       uniforms: {
+        uStreet: { value: null },
+        uStreetWeight: { value: 0 },
         uSunDir: { value: new THREE.Vector3(0.55, 0.32, -0.77).normalize() },
         uSunCol: { value: new THREE.Color(1.0, 0.86, 0.64) },
         uZenith: { value: new THREE.Color(0.24, 0.54, 0.92) },
@@ -339,7 +347,8 @@ export class DynamicSkyEnv {
       fragmentShader: `
         varying vec3 vP;
         uniform vec3 uSunDir, uSunCol, uZenith, uHorizon, uSea;
-        uniform float uNight;
+        uniform float uNight, uStreetWeight;
+        uniform sampler2D uStreet;
         void main() {
           float y = vP.y;
           vec3 col = y >= 0.0
@@ -361,11 +370,27 @@ export class DynamicSkyEnv {
           float cityBand = exp(-pow((y - 0.03) * 9.5, 2.0)) * uNight;
           float neonVar = 0.5 + 0.5 * sin(az * 7.0);
           col += mix(vec3(0.62, 0.38, 0.16), vec3(0.18, 0.52, 0.85), neonVar * 0.42) * cityBand * 1.35;
+          // Use measured horizon radiance for glass and paint. Retain the moving sun and night sky.
+          vec3 dir = normalize(vP);
+          vec2 st = vec2(atan(dir.z, dir.x) * 0.15915494 + 0.5, asin(clamp(dir.y,-1.0,1.0)) * 0.31830989 + 0.5);
+          vec3 street = min(texture2D(uStreet, st).rgb, vec3(6.0));
+          float city = (1.0 - smoothstep(0.18,0.78,dir.y)) * uStreetWeight;
+          col = mix(col, street * 0.78 + col * 0.095, city);
           gl_FragColor = vec4(col, 1.0);
         }
       `,
     });
     this.envScene.add(new THREE.Mesh(skyGeo, this.skyMat));
+    void new RGBELoader().loadAsync("/textures/urban_street_02.hdr").then(texture => {
+      if (this.disposed) {
+        texture.dispose();
+        return;
+      }
+      texture.wrapS = THREE.RepeatWrapping;
+      this.skyMat.uniforms.uStreet.value = texture;
+      this.lastEl = 999;
+      this.cooldown = 0;
+    }).catch(() => { /* Keep the weather-driven sky on a failed HDR request. */ });
   }
 
   update(scene: THREE.Scene, dt: number, sunDir: THREE.Vector3, sunCol: THREE.Color, ambSky: THREE.Color, fogCol: THREE.Color, night: number, overcast: number, force = false) {
@@ -384,13 +409,18 @@ export class DynamicSkyEnv {
     u.uHorizon.value.copy(fogCol).multiplyScalar(1.22);
     u.uSea.value.copy(fogCol).multiplyScalar(0.34).lerp(new THREE.Color(0.09, 0.34, 0.44), (1 - night) * 0.45);
     u.uNight.value = night;
-    const next = this.pmrem.fromScene(this.envScene, 0.04);
+    u.uStreetWeight.value = u.uStreet.value ? 0.91 * (1 - night) * (1 - 0.46 * overcast) : 0;
+    const next = this.pmrem.fromScene(this.envScene, 0.008);
     scene.environment = next.texture;
     this.rt?.dispose();
     this.rt = next;
   }
 
   dispose() {
+    this.disposed = true;
+    this.skyMat.uniforms.uStreet.value?.dispose();
+    this.skyMat.dispose();
+    (this.envScene.children[0] as THREE.Mesh).geometry.dispose();
     this.rt?.dispose();
     this.pmrem.dispose();
   }

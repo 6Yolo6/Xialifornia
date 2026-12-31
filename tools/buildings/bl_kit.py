@@ -752,12 +752,13 @@ def scene_stats():
     return verts, tris
 
 
-def export_glb(filepath):
+def export_glb(filepath, *, export_extras=False):
     os.makedirs(os.path.dirname(filepath), exist_ok=True)
     verts, tris = scene_stats()
     bpy.ops.export_scene.gltf(
         filepath=filepath,
         export_format="GLB",
+        export_extras=export_extras,
         export_yup=True,
         export_apply=True,
         export_materials="EXPORT",

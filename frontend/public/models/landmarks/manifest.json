@@ -34,9 +34,14 @@
     },
     {
       "file": "bagua_building.glb",
-      "verts": 5872,
-      "tris": 11000,
-      "bytes": 449712,
+      "verts": 17888,
+      "tris": 31962,
+      "bytes": 1239976,
+      "referenceDimensions": {
+        "facadeWidthMeters": 53.3,
+        "depthMeters": 33.0,
+        "overallHeightMeters": 26.6
+      },
       "id": "bagua_building",
       "name": "八卦楼（鼓浪屿风琴博物馆）",
       "x": -3720.8,
@@ -51,7 +56,7 @@
           38
         ]
       ],
-      "source": "OSM way/164652578 锚定 + Blender 5.1 程序化建模"
+      "source": "OSM way/164652578 footprint + 53.3 x 33 x 26.6 m measured dimensions and architectural details from Southeast Network/Xiamen Daily (https://xm.fjsen.com/wap/2024-09/26/content_31744720_0.htm) + Wikimedia Commons CC0 photograph (https://commons.wikimedia.org/wiki/File:%E8%BF%9C%E7%9C%BA%E5%85%AB%E5%8D%A6%E6%A5%BC001.jpg); original Blender geometry"
     },
     {
       "file": "nanputuo_hall.glb",

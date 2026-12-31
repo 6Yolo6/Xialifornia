@@ -317,7 +317,7 @@ if (!onlyNew) {
   await ev(() => { const m = window.__xl.sys.metro; m.train(m.lineOf("1"), false).visible = false; });
 }
 
-// 9k. 现代滨海风玩家角色（player_avatar.glb）正面特写 + 骑行电动车骨骼姿态校验
+// 9k. 站姿贴地、裤脚衔接和两种车型的手脚接触点
 {
   const sp = await ev(() => window.__xl.world.city.spots.find((s) => s.key === "baicheng"));
   await visitAndSettle(sp.x, sp.z, "clear", 15.0);
@@ -328,40 +328,79 @@ if (!onlyNew) {
     p.syncModel();
     await new Promise((r) => setTimeout(r, 900));
     p.rig.root.updateMatrixWorld(true);
-    let minY = 1e9, maxY = -1e9, meshes = 0;
+    let minY = Infinity, maxY = -Infinity, meshes = 0;
+    const point = p.pos.clone();
     p.rig.root.traverse((o) => {
-      if (!o.isMesh || !o.geometry) return;
+      if (!o.isMesh) return;
       meshes++;
-      o.geometry.computeBoundingBox();
-      const bb = o.geometry.boundingBox;
-      if (!bb) return;
-      for (const pt of [[bb.min.x, bb.min.y, bb.min.z], [bb.max.x, bb.max.y, bb.max.z]]) {
-        const m = o.matrixWorld.elements;
-        const wy = m[1] * pt[0] + m[5] * pt[1] + m[9] * pt[2] + m[13];
-        if (wy < minY) minY = wy; if (wy > maxY) maxY = wy;
+      // 默认包围盒包含两套骑姿的变形范围，站立时只量当前顶点。
+      for (let i = 0; i < o.geometry.attributes.position.count; i++) {
+        o.getVertexPosition(i, point).applyMatrix4(o.matrixWorld);
+        minY = Math.min(minY, point.y);
+        maxY = Math.max(maxY, point.y);
       }
     });
-    return { x: p.pos.x, y: p.pos.y, z: p.pos.z, meshes, height: +(maxY - minY).toFixed(2), bodyName: p.rig.body.name };
+    let cuffError = 0;
+    for (const leg of [p.rig.legL, p.rig.legR]) {
+      const pant = leg.getObjectByName(leg.name + "_Pant");
+      const foot = leg.getObjectByName(leg.name + "_Foot");
+      let bottom = Infinity;
+      for (let i = 0; i < pant.geometry.attributes.position.count; i++) {
+        pant.getVertexPosition(i, point);
+        foot.worldToLocal(pant.localToWorld(point));
+        bottom = Math.min(bottom, point.y);
+      }
+      // 站立时裤脚与袜口顶部应相接。只检查鞋底会漏掉默认骑姿叠加。
+      cuffError = Math.max(cuffError, Math.abs(bottom + 0.71));
+    }
+    return { x: p.pos.x, y: p.pos.y, z: p.pos.z, meshes, height: +(maxY - minY).toFixed(2), soleOffset: minY - p.pos.y, cuffError, bodyName: p.rig.body.name };
   });
   report.vehicles.avatar = avInfo;
+  if (!(Math.abs(avInfo.soleOffset) < 0.001)) report.errors.push("站姿鞋底与地面偏差超出 1 mm");
+  if (!(avInfo.cuffError < 0.001)) report.errors.push("站姿裤脚与袜口偏差超出 1 mm");
   console.log("Player avatar info:", JSON.stringify(avInfo));
   await setCam(avInfo.x + 1.35, avInfo.y + 1.25, avInfo.z + 2.35, avInfo.x, avInfo.y + 0.98, avInfo.z, 900);
   await cleanShot("model-player-avatar");
 
-  // 上共享电摩验证四肢骨骼骑行姿态
-  const ridePos = await ev(async () => {
-    const g = window.__xl, p = g.player;
-    const eb = g.vehicles.spawn("ebike", p.pos.x, p.pos.z, 0);
-    g.vehicles.enter(eb);
-    p.firstPerson = false;
-    p.syncModel({ y: 0.32, ride: true, back: 0.32 });
-    p.rig.root.visible = true;
-    await new Promise((r) => setTimeout(r, 900));
-    return { x: eb.pos.x, y: eb.pos.y, z: eb.pos.z };
-  });
-  await setCam(ridePos.x + 2.4, ridePos.y + 1.55, ridePos.z + 2.2, ridePos.x, ridePos.y + 0.95, ridePos.z, 900);
-  await cleanShot("model-player-riding");
-  await ev(() => { const g = window.__xl; if (g.vehicles.current) g.vehicles.exit(); });
+  for (const kind of ["ebike", "bicycle"]) {
+    await ev((kind) => {
+      const g = window.__xl, p = g.player;
+      g.debugCam = null;
+      const bike = g.vehicles.spawn(kind, p.pos.x, p.pos.z, 0);
+      g.vehicles.enter(bike);
+    }, kind);
+    await t.waitFor(() => Number.isFinite(window.__xl.vehicles.current?.modelOffsetY), 30000);
+    const ride = await ev(() => {
+      const g = window.__xl, v = g.vehicles.current, p = g.player;
+      g.renderFrame(0);
+      const model = v.mesh.children[0];
+      const local = (part, x, y, z) => model.worldToLocal(part.localToWorld(p.pos.clone().set(x, y, z)));
+      const errors = [];
+      for (const side of [-1, 1]) {
+        const arm = side < 0 ? p.rig.armL : p.rig.armR;
+        const leg = side < 0 ? p.rig.legL : p.rig.legR;
+        const foot = leg.getObjectByName(leg.name + "_Foot");
+        const hand = local(arm, 0, -0.56, 0.008);
+        const sole = local(foot, 0, -0.86, 0.06);
+        const electric = v.kind === "ebike";
+        const grip = electric ? [side * 0.228, 0.9954, 0.433] : [side * 0.228, 1.018, 0.411];
+        const pedal = electric ? [side * 0.105, 0.37, 0.15] : side < 0 ? [-0.11, 0.181, -0.12] : [0.12, 0.461, -0.08];
+        errors.push(hand.distanceTo(p.pos.clone().fromArray(grip)), sole.distanceTo(p.pos.clone().fromArray(pedal)));
+      }
+      return { x: v.pos.x, y: v.pos.y, z: v.pos.z, maxError: Math.max(...errors) };
+    });
+    report.vehicles.avatar[kind] = ride;
+    if (!(ride.maxError < 0.005)) report.errors.push(kind + " 骑姿手脚接触误差超出 5 mm");
+    await setCam(ride.x + 2.4, ride.y + 1.55, ride.z + 2.2, ride.x, ride.y + 0.95, ride.z, 900);
+    await cleanShot(kind === "ebike" ? "model-player-riding" : "model-player-bicycle");
+    await ev(() => {
+      const g = window.__xl, v = g.vehicles.current;
+      g.debugCam = null;
+      g.vehicles.exit(true);
+      g.vehicles.remove(v);
+      g.renderFrame(0);
+    });
+  }
 }
 
 // 10. 6 款载具近景合拍 + 贴地/朝向校验
@@ -381,40 +420,46 @@ if (!onlyNew) {
       { key: "share_bike", v: g.vehicles.addShared("bicycle", cx + 5.8, cz, 0, "共享单车", 0x16b8a8) },
       { key: "share_ebike", v: g.vehicles.addShared("ebike", cx + 7.8, cz, 0, "共享电动车", 0xff7a1a) },
     ];
-    for (const it of items) { it.v.pos.y = cy; g.vehicles.sync(it.v); }
     await new Promise((r) => setTimeout(r, 1500));
     const stats = {};
     for (const it of items) {
+      let groundGap = Infinity;
       it.v.mesh.updateMatrixWorld(true);
-      let minY = 1e9, maxY = -1e9, minZ = 1e9, maxZ = -1e9, meshes = 0, hiddenBox = false;
+      let minY = 1e9, maxY = -1e9, minZ = 1e9, maxZ = -1e9, meshes = 0, hasBox = false;
       it.v.mesh.traverse((o) => {
-        if (o.name === "DeliveryBox" && !o.visible) hiddenBox = true;
-        if (!o.isMesh || !o.visible) return;
+        // The soft shadow extends beyond the body and follows the ground independently.
+        if (!o.isMesh || !o.visible || o === it.v.contact) return;
         let p = o.parent; while (p) { if (!p.visible) return; p = p.parent; }
         meshes++;
-        o.geometry.computeBoundingBox();
-        const bb = o.geometry.boundingBox;
-        if (!bb) return;
-        const pts = [
-          [bb.min.x, bb.min.y, bb.min.z], [bb.max.x, bb.max.y, bb.max.z],
-          [bb.min.x, bb.max.y, bb.min.z], [bb.max.x, bb.min.y, bb.max.z],
-        ];
-        for (const pt of pts) {
-          const m = o.matrixWorld.elements;
-          const wy = m[1] * pt[0] + m[5] * pt[1] + m[9] * pt[2] + m[13];
-          const wz = m[2] * pt[0] + m[6] * pt[1] + m[10] * pt[2] + m[14];
+        // Static merging drops hidden nodes. Check the visible cargo material instead.
+        if (o.material?.name === "delivery_box") hasBox = true;
+        // Measure the actual tire vertices against the surface below each wheel.
+        const points = o.geometry.attributes.position;
+        const m = o.matrixWorld.elements;
+        const tire = o.material?.name?.startsWith("tire_rubber");
+        for (let i = 0; i < points.count; i++) {
+          const x = points.getX(i), y = points.getY(i), z = points.getZ(i);
+          const wy = m[1]*x + m[5]*y + m[9]*z + m[13];
+          const wz = m[2]*x + m[6]*y + m[10]*z + m[14];
+          if (tire && wy < it.v.pos.y + 0.3) {
+            const wx = m[0]*x + m[4]*y + m[8]*z + m[12];
+            groundGap = Math.min(groundGap, wy - g.groundAt(wx, wz, it.v.pos.y));
+          }
           if (wy < minY) minY = wy; if (wy > maxY) maxY = wy;
           if (wz < minZ) minZ = wz; if (wz > maxZ) maxZ = wz;
         }
       });
       stats[it.key] = {
-        meshes, groundGap: +(minY - cy).toFixed(3), height: +(maxY - minY).toFixed(2),
-        lengthZ: +(maxZ - minZ).toFixed(2), hiddenDeliveryBox: hiddenBox,
+        meshes, groundGap: Number.isFinite(groundGap) ? +groundGap.toFixed(3) : null, height: +(maxY - minY).toFixed(2),
+        lengthZ: +(maxZ - minZ).toFixed(2), hiddenDeliveryBox: it.v.kind === "ebike" && !hasBox,
       };
     }
     return { cx, cy, cz, stats };
   });
   report.vehicles.road = vInfo.stats;
+  if (vInfo.stats.ebike_food.hiddenDeliveryBox || !vInfo.stats.share_ebike.hiddenDeliveryBox) {
+    report.errors.push("Delivery box visibility differs from the selected e-bike variant");
+  }
   console.log("Vehicle stats:", JSON.stringify(vInfo.stats, null, 2));
   await setCam(vInfo.cx + 2.0, vInfo.cy + 4.4, vInfo.cz + 13.5, vInfo.cx + 0.3, vInfo.cy + 1.0, vInfo.cz - 0.5, 900);
   await cleanShot("model-vehicles-front");
@@ -676,7 +721,9 @@ for (const l of logs) {
 }
 if (report.heroes.length < 31 || report.errors.length > 0) report.ok = false;
 
-fs.writeFileSync(path.resolve("../docs/models-report.json"), JSON.stringify(report, null, 2));
+const reportDir = path.resolve(process.env.XL_REPORT_DIR || "../docs");
+fs.mkdirSync(reportDir, { recursive: true });
+fs.writeFileSync(path.join(reportDir, "models-report.json"), JSON.stringify(report, null, 2));
 console.log("Summary:", JSON.stringify({ ok: report.ok, heroes: report.heroes.length, shots: report.shots.length, errors: report.errors, warningsCount: report.warnings.length }));
 await t.browser.close();
 process.exit(report.ok ? 0 : 1);

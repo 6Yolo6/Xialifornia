@@ -94,7 +94,9 @@
 
 ## 6. 美术与音频
 
-- 模型、材质、天空、海面：全部六批共 46 个重点地标、五座跨海大桥、铁水空枢纽、地铁列车、载具、玩家角色与多职业群演 NPC PBR GLB（`frontend/public/models/`，含程序化生成的 BaseColor / Roughness / Normal / Emissive 贴图）由本项目 Blender Python 脚本原创建模导出，其余普通背景建筑、着色器天空、海面与凤凰木/大榕树/椰树植被均由本项目代码程序化生成，不包含任何外部第三方 3D 模型或贴图素材。
+- 地标、桥梁、交通枢纽、载具与人物由 Blender 脚本构建并导出到 `frontend/public/models/`。普通建筑、天空、海面与植被由游戏运行时生成。
+- 主角的头、眼睛、眉毛、短发、皮肤和长袖衬衫使用 MakeHuman 的 CC0 素材。基网 [hm08](https://github.com/makehumancommunity/makehuman/blob/master/makehuman/data/3dobjs/base.obj) 适配 [asian-male-young](https://github.com/makehumancommunity/makehuman/blob/master/makehuman/data/targets/macrodetails/asian-male-young.target)，[系统素材包](https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip) 中使用 young_asian_male、low-poly、brown_eye、eyebrow001、short04 和 male_casualsuit03。拟合后的源网格、贴图和袖部权重打包在 `tools/assets/commuter.blend`，由 `build_vehicles.py` 装配。 四套街头 NPC 由 `build_npcs.py` 复用同源头部与眼睛，简化后将贴图颜色烘焙到顶点。
+- `frontend/public/textures/` 使用 Poly Haven 的 [CC0](https://polyhaven.com/license) 素材，包括环境反射 [Urban Street 02](https://polyhaven.com/a/urban_street_02)、路面 [Asphalt 02](https://polyhaven.com/a/asphalt_02)、棉布 [Cotton Jersey](https://polyhaven.com/a/cotton_jersey)、沙滩 [Sand 03](https://polyhaven.com/a/sand_03) 和墙面 [Rough Plaster 03](https://polyhaven.com/a/rough_plaster_03)。街景 HDR 只参与环境照明和反射。
 - 背景音乐与环境音：WebAudio 实时合成，旋律、和声、节奏型为本项目原创，不包含采样或外部音频文件。
 - 界面字体使用系统字体（Segoe UI、微软雅黑等），不分发字体文件。
 - 玩家通过"本地音乐"功能添加的音频文件只保存在本机浏览器的 IndexedDB 中，不上传、不随项目分发；这些文件的版权由玩家自己负责。

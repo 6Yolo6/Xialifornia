@@ -4,7 +4,8 @@ import { CONFIG } from "../game/config";
 import { env } from "../game/env";
 import type { Game } from "../game/Game";
 import { makePerson, poseSit, poseWalk, PersonRig } from "./models";
-import { cloneGlb } from "../city/assets";
+import { loadGlbOneShot } from "../city/assets";
+import { prepareAvatar } from "./avatar";
 
 export interface Floor { id: string; contains(x: number, z: number): boolean; y: number; noCollide?: boolean; clamp?(p: THREE.Vector3): void }
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -15,6 +16,7 @@ export class Player {
   rig: PersonRig = makePerson(); phase = 0; moving = 0;
   locked = false; // 由地铁/轮渡/航班等脚本接管
   hidden = false; floor: Floor | null = null; walked = 0;
+  private setRidingPose?: ReturnType<typeof prepareAvatar>;
   private vx = 0; private vz = 0;
   private coyoteT = 0; private jumpBufT = 0;
   private camDip = 0; private camDipVel = 0;
@@ -24,7 +26,7 @@ export class Player {
   private _tmpQ = { x: 0, z: 0 };
   constructor(private g: Game) {
     g.scene.add(this.rig.root);
-    cloneGlb("/models/vehicles/player_avatar.glb").then((model) => {
+    loadGlbOneShot("/models/vehicles/player_avatar.glb").then((model) => {
       if (!model) return;
       const body = model.getObjectByName("Body") as THREE.Group | undefined;
       const legL = model.getObjectByName("LegL") as THREE.Group | undefined;
@@ -33,8 +35,8 @@ export class Player {
       const armR = model.getObjectByName("ArmR") as THREE.Group | undefined;
       if (!body || !legL || !legR || !armL || !armR) return;
       // 确保 GLB 角色鞋底严格对齐本地 y = 0，避免站立时陷入道路或浮空
-      model.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(model);
+      // 使用当前站姿的顶点，排除弯腿变形目标对默认包围盒的影响。
+      const box = new THREE.Box3().setFromObject(model, true);
       if (Number.isFinite(box.min.y) && Math.abs(box.min.y) > 1e-3 && Math.abs(box.min.y) < 3) {
         model.position.y -= box.min.y;
       }
@@ -45,6 +47,7 @@ export class Player {
       this.rig.legR = legR;
       this.rig.armL = armL;
       this.rig.armR = armR;
+      this.setRidingPose = prepareAvatar(this.rig);
     });
   }
 
@@ -199,11 +202,23 @@ export class Player {
     const animRate = this.swimming ? 6.0 : run ? 11.2 : 7.6;
     const animAmp = speed > 0.12 ? (this.swimming ? 0.65 : run ? 0.92 : 0.55) * Math.min(1, speed / (run ? P.run : P.walk)) : (this.swimming ? 0.18 : 0);
     this.phase += dt * animRate * (speed > 0.12 || this.swimming ? 1 : 0);
+    this.setRidingPose?.(null);
     poseWalk(this.rig, this.phase, animAmp);
   }
 
   syncModel(seat?: { y: number; ride: boolean; back?: number } | null) {
     const r = this.rig.root; r.visible = !this.hidden && !(this.firstPerson && !seat);
+    const vehicle = this.g.vehicles.current;
+    if (this.setRidingPose && seat?.ride && vehicle?.modelOffsetY !== undefined
+        && (vehicle.kind === "ebike" || vehicle.kind === "bicycle")) {
+      // Share the bike's pitch and roll, including on ramps and banked turns.
+      this.setRidingPose(vehicle.kind);
+      r.position.copy(vehicle.mesh.position);
+      r.quaternion.copy(vehicle.mesh.quaternion);
+      if (vehicle.modelOffsetY) r.translateY(vehicle.modelOffsetY);
+      return;
+    }
+    this.setRidingPose?.(null);
     r.position.copy(this.pos);
     r.rotation.set(0, this.yaw, 0);
     if (seat) {

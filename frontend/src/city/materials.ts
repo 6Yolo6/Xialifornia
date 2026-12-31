@@ -3,11 +3,15 @@ import * as THREE from "three";
 import { env, ENV_PARS } from "../game/env";
 
 const ROAD_V = /* glsl */ `
-attribute vec3 attr; varying vec2 vUv; varying vec3 vAttr; varying vec3 vW; varying vec3 vRoadRelative;
+attribute vec2 roadSize;
+attribute vec3 roadBits;
+varying vec2 vUv; varying vec3 vAttr; varying vec3 vW; varying vec3 vRoadRelative;
 void main() {
-  vec3 p = position; vUv = uv; vAttr = attr;
+  vec3 p = position;
+  vUv = vec2(roadBits.x, roadSize.x);
+  vAttr = vec3(roadBits.y, roadSize.y, roadBits.z);
   vRoadRelative = p - cameraPosition;
-  float st = mod(attr.z, 2.0);
+  float st = mod(roadBits.z, 2.0);
   p.y += (1.0 - st) * min(distance(p, cameraPosition) * 0.00045, 2.4); // 远处轻微抬升，避免与地形深度冲突
   vW = p; gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
@@ -15,6 +19,8 @@ const ROAD_F = /* glsl */ `
 precision highp float;
 varying vec2 vUv; varying vec3 vAttr; varying vec3 vW; varying vec3 vRoadRelative;
 ${ENV_PARS}
+uniform sampler2D uAsphalt, uAsphaltNormal;
+uniform float uAsphaltReady;
 float bit(float v, float b) { return step(0.5, mod(floor(v / b), 2.0)); }
 float sdSeg(vec2 p, vec2 a, vec2 b) {
   vec2 pa = p - a, ba = b - a;
@@ -57,6 +63,13 @@ void main() {
     alb = vec3(baseTone) * nz * mix(1.0, grain, nearD) * wear * (1.0 - 0.16 * tarSeam) * vec3(0.98, 0.99, 1.05);
     gloss = mix(0.32, 0.44, track * 0.75 + tarSeam * 0.25);
     n = normalize(vec3((vnoise(vW.xz * 12.0) - 0.5) * 0.07 * nearD, 1.0, (vnoiseG(vW.xz * 12.0) - 0.5) * 0.07 * nearD));
+    vec2 gravelUV = mat2(0.86, 0.51, -0.51, 0.86) * vW.xz * 0.24;
+    gravelUV += 0.27 * vec2(vnoise(vW.xz * 0.16), vnoiseG(vW.zx * 0.21));
+    float relief = nearD * uAsphaltReady;
+    vec3 gravel = texture2D(uAsphalt, gravelUV).rgb;
+    vec2 slope = texture2D(uAsphaltNormal, gravelUV).xy * 2.0 - 1.0;
+    alb *= mix(vec3(1.0), clamp(gravel * 8.4, 0.19, 2.75), relief);
+    n = normalize(n + vec3(dot(slope, vec2(.86,.51)), 0.0, dot(slope, vec2(-.51,.86))) * relief * 0.36);
     float line = 0.0, yellow = 0.0;
     float aa = 0.03 + dist * 0.0005;
     if (cls < 4.5 && oneway < 0.5 && width > 6.5) yellow = 1.0 - smoothstep(0.06, 0.06 + aa, abs(abs(x) - 0.18));
@@ -72,7 +85,10 @@ void main() {
       line = max(line, max(zebraZone * stripes * 0.92, stopLine * 0.85));
     }
     alb *= mix(0.76, 1.0, smoothstep(0.0, 0.45, width * 0.5 - abs(x)));
-    alb = mix(alb, vec3(0.78, 0.79, 0.80), clamp(line, 0.0, 1.0) * mk * 0.92);
+    float paintWear = mix(1.0, clamp(gravel.r * 4.0 + 0.46, 0.44, 0.98), relief);
+    line *= paintWear;
+    yellow *= paintWear;
+    alb = mix(alb, vec3(0.65, 0.64, 0.61), clamp(line, 0.0, 1.0) * mk * 0.92);
     alb = mix(alb, vec3(0.84, 0.62, 0.10), clamp(yellow, 0.0, 1.0) * mk * 0.92);
     lampF = step(cls, 5.5) * exp(-sq((fract(v / 36.0) - 0.5) * 4.2));
   } else if (cls < 7.5) {
@@ -175,7 +191,9 @@ void main() {
   float sh = tunnel > 0.5 ? 1.0 : shadowAt(vW, n);
   vec3 col = shadeSh(alb * mix(1.0, 0.62, uWet), n, sh) * (1.0 - tunnel) + alb * vec3(1.0, 0.85, 0.6) * 0.55 * tunnel;
   col += alb * headlight(vW, n);
-  float puddle = smoothstep(0.42, 0.7, vnoise(vW.xz * 0.13)) * uWet;
+  // Break the water film at aggregate peaks, retaining a continuous sheen in depressions.
+  float basin = vnoise(vW.xz * 0.34) * 0.63 + vnoiseG(vW.xz * 1.57) * 0.27 + grain * 0.10;
+  float puddle = smoothstep(0.39, 0.66, basin - length(n.xz) * 0.58) * uWet;
   float g = uWet * (0.25 + 0.75 * puddle) * gloss / 0.35 * (1.0 - tunnel);
   vec3 faceNormal = cross(dFdx(vRoadRelative), dFdy(vRoadRelative));
   if (faceNormal.y < 0.0) faceNormal = -faceNormal;
@@ -187,7 +205,7 @@ void main() {
                         0.0,
                         (vnoiseG(vW.xz * 1.7 - uTime * 0.5) - 0.5) * waveAmp - ripple * 0.035);
   vec3 wetTangentDetail = wetDetail - roadNormal * dot(roadNormal, wetDetail);
-  vec3 rn = normalize(roadNormal + wetTangentDetail);
+  vec3 rn = normalize(roadNormal + wetTangentDetail + vec3(n.x, 0.0, n.z) * (0.62 - puddle * 0.53));
   vec3 R = reflect(-V, rn);
   float fres = 0.05 + 0.95 * powS(1.0 - clamp(dot(V, rn), 0.0, 1.0), 4.0);
   col = mix(col, skyBase(R, uSunDir), clamp(fres * g * 1.3, 0.0, 0.92));
@@ -211,7 +229,9 @@ void main() {
     }
   }
   col = applyFog(col, toF);
-  gl_FragColor = vec4(safeHDR(col), 1.0);
+  // The opaque HDR target reserves inverse alpha for the wet asphalt reflection pass.
+  float reflection = cls < 6.5 ? clamp((0.16 + 1.2 * fres) * g, 0.0, 0.88) : 0.0;
+  gl_FragColor = vec4(safeHDR(col), 1.0 - reflection);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
@@ -222,6 +242,8 @@ void main() { vFac = fac; vN = normal; vC = color; vW = position; gl_Position = 
 const BLD_F = /* glsl */ `
 precision highp float;
 varying vec3 vFac; varying vec3 vN; varying vec3 vW; varying vec3 vC;
+uniform sampler2D uPlaster, uPlasterNormal;
+uniform float uPlasterReady;
 ${ENV_PARS}
 float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 vec3 interiorParallax(vec2 wuv, vec3 V, vec3 n, vec2 cellId, float rnd, float glassy, float lit, vec3 roomWarm) {
@@ -281,13 +303,20 @@ void main() {
     float nearB = 1.0 - smoothstep(140.0, 620.0, dist);
     float texN = 0.92 + 0.16 * vnoise(vW.xz * 0.55 + vW.y * 0.42);
     float fineN = 0.95 + 0.10 * vnoiseB(vW.xz * 3.2 + vW.y * 2.7);
-    alb *= texN * mix(1.0, fineN, nearB) * 0.78;
+    // Reduce the chalk-white glare of sunlit masonry, keeping glass and light strips separate.
+    alb = mix(alb, vec3(dot(alb, vec3(0.21, 0.72, 0.07))), 0.19);
+    alb *= texN * mix(1.0, fineN, nearB) * 0.58;
+    vec3 facadeN = n;
     // 近景建筑墙面微凹凸法线扰动（模拟花岗岩/真石漆/闽南红砖灰缝立体受光）
     if (nearB > 0.05 && abs(n.y) < 0.5) {
       vec3 wallT = normalize(vec3(-n.z, 0.0, n.x) + vec3(1e-5, 0.0, 0.0));
-      float bU = vnoise(vec2(vFac.x * 2.8, vFac.y * 5.2)) - 0.5;
-      float bV = vnoiseG(vec2(vFac.x * 2.8, vFac.y * 5.2)) - 0.5;
-      n = normalize(n + (wallT * bU + vec3(0.0, 1.0, 0.0) * bV) * 0.11 * nearB);
+      vec2 wallUv = vec2(dot(vW.xz, wallT.xz), vW.y) / 4.25 + fract(seed) * 7.1;
+      vec3 plaster = texture2D(uPlaster, wallUv).rgb;
+      vec2 relief = texture2D(uPlasterNormal, wallUv).rg * 2.0 - 1.0;
+      float worn = uPlasterReady * nearB * (1.0 - smoothstep(90.0, 220.0, dist));
+      float stain = clamp(dot(plaster, vec3(.22,.7,.08)) * 4.25, .26, 1.34);
+      alb *= mix(1.0, stain, worn * .75);
+      n = normalize(n + (wallT * relief.x + vec3(0,relief.y,0)) * .46 * worn);
     }
     if (abs(n.y) > 0.5) {
       vec2 rGrid = fract(vW.xz / 3.5);
@@ -302,7 +331,9 @@ void main() {
       float hist = step(1.5, type) * step(type, 2.5) + step(4.5, type) * step(type, 5.5);
       float hotel = step(7.5, type) * step(type, 8.5);
       float modernGlass = clamp(glassy + hotel * 0.65, 0.0, 1.0);
-      float fh = mix(3.15, 3.95, glassy), ww = mix(3.2, 2.45, glassy);
+      float module = h21(vec2(rnd * 131.0, type));
+      float fh = mix(3.05 + 0.43 * module, 3.95, glassy);
+      float ww = mix(2.5 + 1.65 * module, 2.45, glassy);
       vec2 cell = vec2(vFac.x / ww, vFac.y / fh), id = floor(cell), f = fract(cell);
       float spandrel = (1.0 - smoothstep(0.04, 0.13, f.y)) * nearB;
       float pilaster = (1.0 - smoothstep(0.03, 0.09, min(f.x, 1.0 - f.x))) * nearB;
@@ -335,6 +366,9 @@ void main() {
 
       vec2 lo = mix(vec2(0.19, 0.26), vec2(0.05, 0.13), modernGlass);
       vec2 hi = mix(vec2(0.81, 0.83), vec2(0.95, 0.92), modernGlass);
+      float inset = (module - .45) * (1.0 - modernGlass);
+      lo += vec2(.18, .21) * inset;
+      hi.x -= .18 * inset;
       float winRaw = step(lo.x, f.x) * step(f.x, hi.x) * step(lo.y, f.y) * step(f.y, hi.y) * step(3.6, vFac.y) * (1.0 - ind * step(0.3, fract(id.y * 0.5)));
       vec2 wuv = clamp((f - lo) / max(hi - lo, vec2(0.01)), 0.0, 1.0);
       float frame = max(1.0 - smoothstep(0.035, 0.075, min(wuv.x, 1.0 - wuv.x)), 1.0 - smoothstep(0.045, 0.09, min(wuv.y, 1.0 - wuv.y)));
@@ -360,12 +394,12 @@ void main() {
       float roomTone = h21(id + vec2(7.0, 2.0));
       vec3 warm = mix(vec3(1.0, 0.62, 0.26), mix(vec3(1.0, 0.86, 0.64), vec3(0.68, 0.84, 1.0), step(0.76, roomTone)), clamp(step(0.42, roomTone) + glassy * 0.35, 0.0, 1.0));
       // Per-pane micro normal tilt on curtain-wall glass for authentic architectural reflection break-up
-      vec3 paneN = n;
+      vec3 paneN = facadeN;
       if (modernGlass > 0.25 && nearB > 0.05) {
-        vec3 pT = normalize(vec3(-n.z, 0.0, n.x) + vec3(1e-5, 0.0, 0.0));
+        vec3 pT = normalize(vec3(-facadeN.z, 0.0, facadeN.x) + vec3(1e-5, 0.0, 0.0));
         float tiltU = (h21(id + vec2(rnd * 13.0, 5.1)) - 0.5) * 0.075 * modernGlass * nearB;
         float tiltV = (h21(id + vec2(9.7, rnd * 23.0)) - 0.5) * 0.055 * modernGlass * nearB;
-        paneN = normalize(n + pT * tiltU + vec3(0.0, 1.0, 0.0) * tiltV);
+        paneN = normalize(facadeN + pT * tiltU + vec3(0.0, 1.0, 0.0) * tiltV);
       }
       vec3 R = reflect(-V, paneN); R.y = abs(R.y);
       float fr = 0.08 + 0.92 * powS(1.0 - max(dot(paneN, V), 0.0), 4.0);
@@ -373,7 +407,7 @@ void main() {
       float parallaxWeight = paraFade * smoothstep(0.10, 0.20, pane);
       vec3 roomCol = mix(vec3(0.035, 0.05, 0.075), vec3(0.11, 0.10, 0.09), curtain * 0.45) * (uAmbSky + uSunColor * 0.25 + 0.08);
       if (parallaxWeight > 0.0) {
-        vec3 pRoom = interiorParallax(wuv, V, n, id, rnd, modernGlass, lit, warm);
+        vec3 pRoom = interiorParallax(wuv, V, facadeN, id, rnd, modernGlass, lit, warm);
         vec3 blindCol = mix(vec3(0.16, 0.15, 0.14) * (uAmbSky + 0.16), warm * 0.42, lit) * (0.85 + 0.15 * sin(wuv.y * 42.0));
         pRoom = mix(pRoom, blindCol, curtain * 0.38);
         roomCol = mix(roomCol, pRoom, parallaxWeight);
@@ -381,7 +415,9 @@ void main() {
       vec3 skyRefl = skyBase(R, uSunDir) * mix(1.0, 0.68, uNight * 0.5);
       float reflAmt = mix(0.28 + 0.60 * fr, 0.12 + 0.28 * fr, lit * uNight);
       vec3 glass = mix(roomCol, skyRefl, reflAmt) + uSunColor * powS(max(dot(R, uLightDir), 0.0), 42.0) * (1.15 - 0.55 * lit * uNight);
-      glass *= (1.0 - lintelSh);
+      glass *= (1.0 - lintelSh) * mix(.64, 1.13, hh);
+      float recess = smoothstep(0.02, 0.22, min(min(wuv.x, 1.0-wuv.x), 1.0-wuv.y));
+      glass *= mix(1.0, 0.55 + 0.45 * recess, nearB);
       col = mix(col, glass, pane * mix(0.35, 1.0, lod) * mix(0.84, 1.0, modernGlass));
       vec3 mullionCol = shade(mix(vec3(0.16, 0.18, 0.20), vec3(0.38, 0.42, 0.46), modernGlass), n);
       mullionCol += uSunColor * powS(max(dot(reflect(-V, n), uLightDir), 0.0), 22.0) * 0.32 * modernGlass;
@@ -393,13 +429,33 @@ void main() {
         float streetBounce = exp(-max(vFac.y, 0.0) * 0.14) * uNight;
         col += alb * vec3(1.0, 0.66, 0.34) * streetBounce * 0.42;
       }
-      float shopWin = step(0.45, vFac.y) * step(vFac.y, 3.05) * step(0.12, f.x) * step(f.x, 0.88);
-      float hasShop = step(0.5, type) * step(type, 1.5) * step(0.42, rnd) + glassy + step(7.5, type);
-      if (hasShop > 0.5 && shopWin > 0.5) {
-        vec3 sGlass = mix(vec3(0.06, 0.08, 0.10) * (uAmbSky + 0.2), skyBase(R, uSunDir), 0.35 + 0.45 * fr);
-        col = mix(col, sGlass, nearB * 0.85);
-        vec3 signCol = mix(vec3(1.0, 0.76, 0.44), vec3(0.95, 0.52, 0.62), h21(vec2(floor(vFac.x / 5.0), rnd)));
-        emis += signCol * uNight * (0.65 + 0.35 * (1.0 - wuv.y)) * 1.05;
+      float hasShop = step(0.5, type) * step(type, 1.5) * step(0.42, rnd) + glassy + hotel;
+      if (hasShop > 0.5 && vFac.y >= 0.0 && vFac.y < 3.4 && nearB > 0.0) {
+        float y = vFac.y;
+        float x = abs(f.x - 0.5) * ww;
+        float entry = 1.0 - step(1.0, mod(id.x + floor(rnd * 3.0), 3.0));
+        float sill = mix(0.39, 0.045, entry);
+        float halfWidth = ww * 0.5 - 0.17;
+        float edge = min(halfWidth - x, min(y - sill, 3.02 - y));
+        float openBay = smoothstep(0.0, 0.025, edge);
+        float frameDist = min(edge, min(x, abs(y - 2.37)));
+        float glazing = smoothstep(0.026, 0.052, frameDist);
+        float pull = entry * (1.0 - smoothstep(0.012, 0.026, abs(x - 0.115))) * step(abs(y - 1.12), 0.32);
+        vec2 bayUV = clamp(vec2((f.x * ww - 0.17) / (2.0 * halfWidth), (y - sill) / (3.02 - sill)), 0.0, 1.0);
+        vec3 shopWarm = mix(vec3(1.0, 0.62, 0.31), vec3(1.0, 0.88, 0.72), h21(vec2(floor(id.x / 3.0), rnd)));
+        vec3 inside = vec3(0.055, 0.072, 0.084) + shopWarm * (0.29 * uNight);
+        if (paraFade > 0.0 && glazing > 0.0) {
+          vec3 shop = interiorParallax(bayUV, V, facadeN, vec2(id.x, 0.0), rnd, 1.0, 0.17 + uNight * 0.73, shopWarm);
+          inside = mix(inside, shop, paraFade);
+        }
+        vec3 displayGlass = mix(inside, skyRefl, 0.13 + 0.58 * fr);
+        vec3 metal = shade(vec3(0.055, 0.066, 0.075), facadeN) + skyRefl * 0.055;
+        vec3 bay = mix(metal, displayGlass, glazing);
+        bay = mix(bay, vec3(0.31, 0.30, 0.27) + skyRefl * 0.38, pull);
+        float joint = 1.0 - smoothstep(0.005, 0.016, abs(fract(y / 0.53 + 0.5) - 0.5));
+        vec3 stone = col * (0.69 - 0.16 * joint) * (1.0 - 0.26 * step(3.02, y));
+        col = mix(col, mix(stone, bay, openBay), nearB);
+        emis += shopWarm * uNight * nearB * (1.0 - smoothstep(0.013, 0.038, abs(y - 3.13)));
       }
     }
     col *= contactAO;
@@ -413,7 +469,7 @@ void main() {
 }`;
 
 const TREE_V = /* glsl */ `
-attribute float sway; varying vec3 vC; varying vec3 vN; varying vec3 vW; varying float vS;
+attribute float sway; varying vec3 vC; varying vec3 vN; varying vec3 vW; varying float vS; varying vec2 vBlade;
 uniform vec3 uWind; uniform float uTime;
 void main() {
   mat4 m = modelMatrix;
@@ -429,12 +485,12 @@ void main() {
   #ifdef USE_INSTANCING_COLOR
   vC *= instanceColor;
   #endif
-  vS = sway; vW = w.xyz; vN = normalize(mat3(m) * normal);
+  vBlade = uv; vS = sway; vW = w.xyz; vN = normalize(mat3(m) * normal);
   gl_Position = projectionMatrix * viewMatrix * w;
 }`;
 const TREE_F = /* glsl */ `
 precision highp float;
-varying vec3 vC; varying vec3 vN; varying vec3 vW; varying float vS;
+varying vec3 vC; varying vec3 vN; varying vec3 vW; varying float vS; varying vec2 vBlade;
 ${ENV_PARS}
 void main() {
   vec3 toF = vW - cameraPosition; float dist = length(toF); vec3 V = -toF / max(dist, 0.001);
@@ -450,6 +506,18 @@ void main() {
     // Subtle vertical bark crevice shading on trunks/roots (vS < 0.22)
     float barkCrevice = mix(0.76 + 0.32 * vnoise(vec2(atan(n.z, n.x) * 4.5, vW.y * 2.8)), 1.0, smoothstep(0.14, 0.26, vS));
     vec3 leafAlb = vC * crownAO * dapple * barkCrevice;
+    if (vBlade.x > 0.0) {
+      // Split each swaying frond into staggered, tapering leaflets. Filter to solid coverage at distance.
+      float edge = abs(vBlade.y);
+      float rib = vBlade.x * 57.0 + edge * edge * 0.7 + step(0.0, vBlade.y) * 0.43;
+      float blade = vnoise(vec2(floor(rib), sign(vBlade.y)));
+      float gap = abs(fract(rib) - .5);
+      float detail = 1.0 - smoothstep(.35, 1.35, fwidth(rib));
+      float width = .51 - edge * (.15 + .22 * blade);
+      if (edge > .055 && (gap > mix(.51, width, detail) || edge > 1.07 - blade * .25 * detail)) discard;
+      leafAlb *= mix(.89, .60 + .56 * blade + gap * .31, detail);
+      leafAlb = mix(leafAlb, vec3(.135,.116,.031), (1.0-smoothstep(.01,.06,edge)) * detail);
+    }
     vec3 amb = mix(uAmbGround, uAmbSky, n.y * 0.5 + 0.5) + vec3(0.05, 0.05, 0.065) * uNight;
     col = leafAlb * (uSunColor * nl * sh + amb * (0.94 + 0.12 * n.y));
     // 叶片逆光次表面散射（SSS）与日光微蜡质光泽
@@ -484,7 +552,7 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
-// 单 DrawCall 远景天际线 HLOD 着色器（3–32 km 跨海天际线与 12,000 m 高空俯瞰专用）
+// 分扇区实例化远景天际线 HLOD 着色器（3–32 km 跨海天际线与 12,000 m 高空俯瞰专用）
 const HLOD_V = /* glsl */ `
 varying vec3 vN; varying vec3 vW; varying vec3 vC; varying float vH;
 void main() {
@@ -495,9 +563,16 @@ void main() {
   #else
   vC = vec3(0.75);
   #endif
-  vec4 w = m * vec4(position, 1.0);
+  // Opposite BoxGeometry walls differ by a half-turn around Y, including winding and diagonal.
+  vec3 local = position;
+  vec3 worldNormal = mat3(m) * normal;
+  if (normal.y == 0.0 && dot(worldNormal, cameraPosition - m[3].xyz) < 0.0) {
+    local.xz = -local.xz;
+    worldNormal = -worldNormal;
+  }
+  vec4 w = m * vec4(local, 1.0);
   vW = w.xyz;
-  vN = normalize(mat3(m) * normal);
+  vN = normalize(worldNormal);
   vH = position.y + 0.5;
   gl_Position = projectionMatrix * viewMatrix * w;
 }`;
@@ -530,9 +605,35 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
+export function surfaceMaps(name: string) {
+  const loader = new THREE.TextureLoader();
+  let loaded = 0;
+  const ready = { value: 0 };
+  function map(suffix: string, colorSpace: THREE.ColorSpace) {
+    const value = loader.load(`/textures/${name}_${suffix}.jpg`, () => {
+      if (++loaded === 2) ready.value = 1;
+    });
+    value.colorSpace = colorSpace;
+    value.wrapS = value.wrapT = THREE.RepeatWrapping;
+    value.anisotropy = 4;
+    return { value };
+  }
+  return { diffuse: map("diff", THREE.SRGBColorSpace), normal: map("nor_gl", THREE.NoColorSpace), ready };
+}
+
 export function makeMaterials() {
-  const road = new THREE.ShaderMaterial({ uniforms: { ...env }, vertexShader: ROAD_V, fragmentShader: ROAD_F, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -6 });
-  const bld = new THREE.ShaderMaterial({ uniforms: { ...env }, vertexShader: BLD_V, fragmentShader: BLD_F, vertexColors: true });
+  const { diffuse: uAsphalt, normal: uAsphaltNormal, ready: uAsphaltReady } = surfaceMaps("asphalt_02");
+  const { diffuse: uPlaster, normal: uPlasterNormal, ready: uPlasterReady } = surfaceMaps("rough_plaster_03");
+  const road = new THREE.ShaderMaterial({ uniforms: { ...env, uAsphalt, uAsphaltNormal, uAsphaltReady }, vertexShader: ROAD_V, fragmentShader: ROAD_F, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -6 });
+  road.addEventListener("dispose", () => {
+    uAsphalt.value.dispose();
+    uAsphaltNormal.value.dispose();
+  });
+  const bld = new THREE.ShaderMaterial({ uniforms: { ...env, uPlaster, uPlasterNormal, uPlasterReady }, vertexShader: BLD_V, fragmentShader: BLD_F, vertexColors: true });
+  bld.addEventListener("dispose", () => {
+    uPlaster.value.dispose();
+    uPlasterNormal.value.dispose();
+  });
   const tree = new THREE.ShaderMaterial({ uniforms: { ...env }, vertexShader: TREE_V, fragmentShader: TREE_F, vertexColors: true, side: THREE.DoubleSide });
   const glow = new THREE.ShaderMaterial({ uniforms: { ...env, uPx: { value: 900 } }, vertexShader: GLOW_V, fragmentShader: GLOW_F, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
   const hlod = new THREE.ShaderMaterial({ uniforms: { ...env }, vertexShader: HLOD_V, fragmentShader: HLOD_F });

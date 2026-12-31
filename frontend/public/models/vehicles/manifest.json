@@ -3,9 +3,9 @@
   "models": [
     {
       "file": "car.glb",
-      "verts": 2640,
-      "tris": 4656,
-      "bytes": 176732,
+      "verts": 14466,
+      "tris": 27276,
+      "bytes": 1276660,
       "id": "car"
     },
     {
@@ -17,9 +17,9 @@
     },
     {
       "file": "ebike.glb",
-      "verts": 1544,
-      "tris": 2760,
-      "bytes": 84464,
+      "verts": 3242,
+      "tris": 5940,
+      "bytes": 174668,
       "id": "ebike"
     },
     {
@@ -52,9 +52,9 @@
     },
     {
       "file": "player_avatar.glb",
-      "verts": 2220,
-      "tris": 4264,
-      "bytes": 99404,
+      "verts": 15071,
+      "tris": 28754,
+      "bytes": 2412588,
       "id": "player_avatar"
     }
   ]

@@ -2,6 +2,9 @@
 import * as THREE from "three";
 import type { Game } from "../game/Game";
 import type { QualityPreset } from "../game/config";
+import { loadGlb } from "../city/assets";
+import { contactPlane, contactShade } from "../vehicles/contact";
+import { sculptProfile } from "../characters/models";
 import { env } from "../game/env";
 import { F, Mode } from "../world/WorldData";
 
@@ -28,16 +31,102 @@ const CAR_COLS = [0xf2f2f2, 0x1d1f23, 0x8d949c, 0xb3261e, 0x1f4e9c, 0xe8c31a, 0x
 const RIDER_COLS = [0xf6c21c, 0x1f7ae0, 0xf6c21c, 0x2fb37a, 0xe8541d]; // 黄/蓝骑手箱为主
 
 function merged(parts: [THREE.BufferGeometry, number[]][]) {
-  let n = 0; const ps = parts.map(([g, c]) => [g.toNonIndexed(), c] as const); for (const [g] of ps) n += g.attributes.position.count;
+  let n = 0; const ps = parts.map(([g, c]) => [g.index ? g.toNonIndexed() : g, c] as const); for (const [g] of ps) n += g.attributes.position.count;
   const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Float32Array(n * 3); let o = 0;
   for (const [g, c] of ps) { pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3); for (let i = 0; i < g.attributes.position.count; i++) col.set(c, (o + i) * 3); o += g.attributes.position.count; }
   const out = new THREE.BufferGeometry(); out.setAttribute("position", new THREE.BufferAttribute(pos, 3)); out.setAttribute("normal", new THREE.BufferAttribute(nor, 3)); out.setAttribute("color", new THREE.BufferAttribute(col, 3)); return out;
 }
 const bx = (w: number, h: number, d: number, x: number, y: number, z: number) => { const g = new THREE.BoxGeometry(w, h, d); g.translate(x, y, z); return g; };
 
+// A single instanced draw for traffic. White vertices take the vehicle's paint colour.
+function trafficCar() {
+  const paint = [1, 1, 1], glass = [.024, .044, .064], rubber = [.014, .016, .019];
+  const body = sculptProfile([
+    [-2.09,.34], [-2.09,.86], [-1.84,.94], [-.67,.94], [.95,.87], [1.78,.80],
+    [2.09,.705], [2.09,.32], [1.74,.32], [1.61,.58], [1.36,.67], [1.1,.58],
+    [.98,.31], [-.96,.31], [-1.08,.58], [-1.34,.67], [-1.60,.58], [-1.73,.34],
+  ], 1.805, .075, 1, z => 1 - .1 * Math.max(0, Math.abs(z) - 1.58));
+  const cabin = sculptProfile([
+    [-1.59,.91], [-1.07,1.255], [-.76,1.392], [.27,1.392], [.54,1.30], [1.17,.848],
+  ], 1.57, .044, 1, (_, y) => 1 - .32 * (y - .92));
+  const parts: [THREE.BufferGeometry, number[]][] = [
+    [body, paint], [cabin, glass], [bx(1.27,.046,1.12,0,1.437,-.24), paint],
+    [bx(1.02,.195,.05,0,.494,2.148), rubber], [bx(.43,.135,.021,0,.54,-2.162), [.029,.074,.22]],
+  ];
+  for (const side of [-1,1]) {
+    parts.push([bx(.36,.102,.054,side*.574,.689,2.132), [.73,.77,.8]],
+               [bx(.415,.115,.061,side*.554,.749,-2.126), [.46,.009,.006]],
+               [bx(.14,.092,.187,side*.865,.957,.765), paint]);
+    const pillar = bx(.046,.535,.086,0,0,0).rotateZ(side*.237).translate(side*.737,1.17,-.21);
+    parts.push([pillar, rubber]);
+    for (const axle of [-1.34, 1.36]) {
+      const tire = new THREE.CylinderGeometry(.32, .32, .202, 12).rotateZ(Math.PI/2);
+      tire.translate(side*.816,.32,axle);
+      const hub = new THREE.CircleGeometry(.197, 12).rotateY(side*Math.PI/2);
+      hub.translate(side*.92,.32,axle);
+      parts.push([tire, rubber], [hub, [.31,.335,.36]]);
+    }
+  }
+  const finish = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .32, metalness: .38 });
+  finish.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader.replace("#include <color_vertex>", `
+      #include <color_vertex>
+      if (color.r < 0.99) vColor.rgb = color;
+    `);
+  };
+  return { geometry: merged(parts), finish };
+}
+
+// Bake just the exterior into one instanced batch. Keep the cached GLB intact
+// for the driveable version, which also needs the cockpit and full materials.
+function streetCoupe(model: THREE.Group, capacity: number) {
+  const parts: [THREE.BufferGeometry, number[]][] = [];
+  const properties: number[] = [];
+  const exterior = /^(LowerBody|Roof|QuarterPillar|CabinGlass|Pillar|SharkFin|Mirror|WindowTrim|DoorHandle|DoorGap|ArchLip|SideSkirt|Splitter|Diffuser|Grille|Plate_|RadialTire|AlloyBarrel|ForgedSpoke|Centre|BrakeRotor|Caliper|LampRecess|DRL|Emitter|Bezel|Tail)/;
+  model.updateMatrixWorld(true);
+  model.traverse(node => {
+    if (!(node instanceof THREE.Mesh) || !exterior.test(node.name)) return;
+    const mat = node.material as THREE.MeshStandardMaterial;
+    const geometry = node.geometry.clone().applyMatrix4(node.matrixWorld);
+    const color = mat.color.clone();
+    if (mat.name === "car_grille_tex") color.setHex(0x14171a);
+    if (mat.name === "plate_car") color.setHex(0x145ba4);
+    if (mat.name === "tire_rubber") color.setHex(0x232528);
+    const paint = mat.name === "body_paint";
+    parts.push([geometry, color.toArray()]);
+    const count = geometry.index?.count ?? geometry.attributes.position.count;
+    for (let i = 0; i < count; i++) {
+      properties.push(paint ? -mat.roughness : mat.roughness, mat.metalness, mat.emissiveIntensity * mat.emissive.r);
+    }
+  });
+  if (!parts.length) return null;
+  const geometry = merged(parts);
+  geometry.setAttribute("finish", new THREE.Float32BufferAttribute(properties, 3));
+  // Fit the existing traffic chassis and axle envelope.
+  geometry.scale(.941, 1, .953);
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, envMapIntensity: 1.2 });
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = "attribute vec3 finish; varying vec3 vFinish;\n" + shader.vertexShader.replace(
+      "#include <color_vertex>", `
+        #include <color_vertex>
+        if (finish.x < 0.0) vColor.rgb = instanceColor;
+        else vColor.rgb = color;
+        vFinish = abs(finish);
+      `
+    );
+    shader.fragmentShader = "varying vec3 vFinish;\n" + shader.fragmentShader
+      .replace("#include <roughnessmap_fragment>", "float roughnessFactor = vFinish.x;")
+      .replace("#include <metalnessmap_fragment>", "float metalnessFactor = vFinish.y;")
+      .replace("#include <emissivemap_fragment>", "totalEmissiveRadiance = diffuseColor.rgb * vFinish.z;");
+  };
+  return new THREE.InstancedMesh(geometry, material, capacity);
+}
+
 export class Traffic {
   name = "traffic"; cars: Agent[] = []; riders: Agent[] = []; count = 0; jam = 0;
   private carMesh: THREE.InstancedMesh; private riderMesh: THREE.InstancedMesh; private lampMesh: THREE.InstancedMesh; private sirenMesh: THREE.InstancedMesh; private sigNS: THREE.InstancedMesh; private sigEW: THREE.InstancedMesh;
+  private closeCars?: THREE.InstancedMesh;
+  private closeShadows?: THREE.InstancedMesh;
   private maxCars = 60; private maxRiders = 30; private m4 = new THREE.Matrix4(); private q = new THREE.Quaternion(); private e = new THREE.Euler(); private s1 = new THREE.Vector3(1, 1, 1); private p = new THREE.Vector3(); private c = new THREE.Color();
   private sigCell = new Map<number, number[]>(); private sig: number[][]; private spawnT = 0; private sigT = 0; private target = 30;
   private bumpCd = 0;
@@ -45,12 +134,48 @@ export class Traffic {
   private _hitRes: TrafficHitResult = { hit: false, pushX: 0, pushZ: 0, nx: 0, nz: 0, relImpact: 0, otherVx: 0, otherVz: 0, isHeavy: true };
 
   constructor(private g: Game) {
-    const W: number[] = [1, 1, 1], K = [0.07, 0.08, 0.1], G = [0.12, 0.17, 0.22];
-    // 车轮底面严格贴合局部 y = 0（避免浮空或埋入路面）
-    const car = merged([[bx(1.8, 0.62, 4.3, 0, 0.62, 0), W], [bx(1.6, 0.52, 2.2, 0, 1.18, -0.2), G], [bx(1.84, 0.44, 0.56, 0, 0.22, 1.3), K], [bx(1.84, 0.44, 0.56, 0, 0.22, -1.3), K]]);
-    const rider = merged([[bx(0.14, 0.42, 0.42, 0, 0.21, 0.52), K], [bx(0.14, 0.42, 0.42, 0, 0.21, -0.52), K], [bx(0.3, 0.28, 1.4, 0, 0.46, 0), K], [bx(0.42, 0.6, 0.26, 0, 1.25, -0.1), W], [bx(0.24, 0.24, 0.24, 0, 1.72, -0.1), [1.5, 1.1, 0.9]], [bx(0.46, 0.42, 0.44, 0, 1.05, -0.62), W], [bx(0.3, 0.5, 0.2, 0, 0.75, -0.1), K]]);
+    const W = [1, 1, 1], K = [.07,.08,.1];
+    const car = trafficCar();
+    const riderParts: [THREE.BufferGeometry, number[]][] = [
+      [new THREE.CylinderGeometry(.21, .21, .116, 10).rotateZ(Math.PI/2).translate(0, .21, .52), K],
+      [new THREE.CylinderGeometry(.21, .21, .116, 10).rotateZ(Math.PI/2).translate(0, .21, -.52), K],
+      [bx(.3, .18, 1.22, 0, .375, 0), K],
+      [bx(.34, .36, .58, 0, .595, -.26), K],
+      [bx(.32, .56, .138, 0, .693, .45), W],
+      [bx(.46, .42, .44, 0, 1.05, -.62), W],
+      [new THREE.CylinderGeometry(.21, .165, .55, 8).rotateX(.17).translate(0, 1.19, -.092), W],
+      [new THREE.SphereGeometry(.143, 8, 5).translate(0, 1.572, -.013), K],
+      [new THREE.SphereGeometry(.162, 8, 3, 0, Math.PI*2, 0, 1.68).translate(0, 1.59, -.014), W],
+    ];
+    for (const side of [-1, 1]) {
+      riderParts.push(
+        [bx(.12, .15, .47, side*.154, .869, .071), K],
+        [bx(.113, .421, .129, side*.154, .671, .236), K],
+        [new THREE.CylinderGeometry(.063, .044, .57, 6).rotateX(-.94).translate(side*.19, 1.171, .172), W],
+      );
+    }
+    const rider = merged(riderParts);
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
-    this.carMesh = new THREE.InstancedMesh(car, mat, this.maxCars); this.riderMesh = new THREE.InstancedMesh(rider, mat, this.maxRiders);
+    this.carMesh = new THREE.InstancedMesh(car.geometry, car.finish, this.maxCars);
+    this.carMesh.receiveShadow = true;
+    loadGlb("/models/vehicles/car.glb").then(model => {
+      if (!model) return;
+      const bodies = streetCoupe(model, this.maxCars);
+      if (!bodies) return;
+      bodies.setColorAt(0, new THREE.Color());
+      bodies.castShadow = bodies.receiveShadow = true;
+      bodies.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      const shadows = new THREE.InstancedMesh(contactPlane, contactShade, this.maxCars);
+      shadows.instanceMatrix = bodies.instanceMatrix;
+      for (const pool of [bodies, shadows]) {
+        pool.frustumCulled = false;
+        pool.count = 0;
+        g.scene.add(pool);
+      }
+      this.closeCars = bodies;
+      this.closeShadows = shadows;
+    });
+    this.riderMesh = new THREE.InstancedMesh(rider, mat, this.maxRiders);
     const lamp = merged([[bx(0.3, 0.14, 0.08, -0.6, 0.68, 2.16), W], [bx(0.3, 0.14, 0.08, 0.6, 0.68, 2.16), W], [bx(0.3, 0.12, 0.08, -0.6, 0.70, -2.16), [1, 0.08, 0.05]], [bx(0.3, 0.12, 0.08, 0.6, 0.70, -2.16), [1, 0.08, 0.05]]]);
     this.lampMesh = new THREE.InstancedMesh(lamp, new THREE.MeshBasicMaterial({ vertexColors: true }), this.maxCars);
     const siren = merged([[bx(0.46, 0.15, 0.22, -0.26, 1.52, -0.15), [1, 1, 1]], [bx(0.46, 0.15, 0.22, 0.26, 1.52, -0.15), [1, 1, 1]]]);
@@ -239,18 +364,47 @@ export class Traffic {
     ag.pitch += (ground.pitch - ag.pitch) * Math.min(1, dt * 8.0);
     if (Math.hypot(ag.x - pp.x, ag.z - pp.z) > 760) ag.alive = false;
   }
-  private draw(mesh: THREE.InstancedMesh, list: Agent[], lamps?: THREE.InstancedMesh) {
-    let i = 0, si = 0;
+  private readonly bounds = new THREE.Sphere(new THREE.Vector3(), 3.4);
+
+  prepareView(frustum: THREE.Frustum) {
+    this.draw(frustum, this.carMesh, this.cars, this.lampMesh);
+    this.draw(frustum, this.riderMesh, this.riders);
+    this.lampMesh.visible = this.g.weather.night > 0.25 || this.g.weather.cur.rain > 0.5;
+  }
+
+  private draw(frustum: THREE.Frustum, mesh: THREE.InstancedMesh, list: Agent[], lamps?: THREE.InstancedMesh) {
+    let i = 0, si = 0, closeCount = 0;
+    const camera = this.g.camera.position;
+    const detailed = lamps && (this.g.quality === "high" || this.g.quality === "ultra") ? this.closeCars : null;
     const flash = Math.floor(performance.now() / 160) % 2 === 0;
     for (const ag of list) {
-      this.e.set(ag.pitch, ag.yaw, 0, "YXZ"); this.q.setFromEuler(this.e); this.p.set(ag.x, ag.y + 0.01, ag.z); this.m4.compose(this.p, this.q, this.s1);
-      mesh.setMatrixAt(i, this.m4); mesh.setColorAt(i, this.c.setHex(ag.col)); lamps?.setMatrixAt(i, this.m4);
+      this.bounds.center.set(ag.x, ag.y + 0.8, ag.z);
+      this.p.set(ag.x, ag.y + 0.01, ag.z);
+      const near = detailed && camera.distanceToSquared(this.p) < 32 * 32;
+      // Keep nearby shadow casters even when just outside the camera.
+      if (!near && !frustum.intersectsSphere(this.bounds)) continue;
+      this.e.set(ag.pitch, ag.yaw, 0, "YXZ");
+      this.q.setFromEuler(this.e);
+      this.m4.compose(this.p, this.q, this.s1);
+      if (near && detailed) {
+        detailed.setMatrixAt(closeCount, this.m4);
+        detailed.setColorAt(closeCount++, this.c.setHex(ag.col));
+      } else {
+        mesh.setMatrixAt(i, this.m4);
+        mesh.setColorAt(i, this.c.setHex(ag.col));
+        lamps?.setMatrixAt(i, this.m4);
+        i++;
+      }
       if (lamps && ag.kind > 0 && si < 16) {
         this.sirenMesh.setMatrixAt(si, this.m4);
         this.sirenMesh.setColorAt(si, this.c.setHex(ag.kind === 1 ? (flash ? 0xff1e24 : 0x1e6cff) : (flash ? 0x1e88ff : 0xffffff)));
         si++;
       }
-      i++;
+    }
+    if (lamps && this.closeCars && this.closeShadows) {
+      this.closeCars.count = this.closeShadows.count = closeCount;
+      this.closeCars.instanceMatrix.needsUpdate = true;
+      if (this.closeCars.instanceColor) this.closeCars.instanceColor.needsUpdate = true;
     }
     mesh.count = i; mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     if (lamps) {
@@ -413,7 +567,6 @@ export class Traffic {
     let cw = 0; for (let i = 0; i < this.cars.length; i++) if (this.cars[i].alive) this.cars[cw++] = this.cars[i]; this.cars.length = cw;
     let rw = 0; for (let i = 0; i < this.riders.length; i++) if (this.riders[i].alive) this.riders[rw++] = this.riders[i]; this.riders.length = rw;
     this.count = cw + rw; this.jam = cw ? slow / cw : 0;
-    this.draw(this.carMesh, this.cars, this.lampMesh); this.draw(this.riderMesh, this.riders); this.lampMesh.visible = g.weather.night > 0.25 || g.weather.cur.rain > 0.5;
     this.sigT -= dt; if (this.sigT <= 0) {
       this.sigT = 0.5;
       const cam = g.camera.position;

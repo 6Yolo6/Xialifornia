@@ -1,6 +1,7 @@
 // 地形：GPU 高度图 clipmap（多级同心网格，顶点着色器采样高度纹理），一次只绘制相机周围的几何。
 import * as THREE from "three";
 import { env, ENV_PARS } from "../game/env";
+import { surfaceMaps } from "../city/materials";
 import { WorldData } from "./WorldData";
 
 export const worldTex = { uHeight: { value: null as THREE.Texture | null }, uLand: { value: null as THREE.Texture | null }, uGround: { value: null as THREE.Texture | null } };
@@ -31,6 +32,8 @@ const FRAG = /* glsl */ `
 precision highp float;
 varying vec3 vW;
 uniform vec4 uInner; uniform sampler2D uLand, uGround;
+uniform sampler2D uSand, uSandNormal;
+uniform float uSandReady;
 ${ENV_PARS}
 ${HEIGHT_FN}
 float lcAtUv(vec2 uv) { return floor(texture2D(uLand, clamp(uv, 0.0, 1.0)).r * 255.0 + 0.5); }
@@ -97,6 +100,14 @@ void main() {
     vec3 sandAlb = mix(drySand, warmSand, smoothstep(-1.0, 2.5, vW.y) * 0.55 + macro * 0.35);
     sandAlb *= mix(1.0, fine * micro, nearF) * (1.0 + 0.03 * rip * sandRipF);
     vec3 sandN = vec3(ripG * 0.065 * sandRipF + (vnoise(w * 7.5) - 0.5) * 0.10 * nearF, 0.0, ripG * 0.045 * sandRipF + (vnoiseG(w * 7.5) - 0.5) * 0.10 * nearF);
+    if (dist < 95.0 && uSandReady > 0.5) {
+      vec2 uv = w * 0.5 + vec2(vnoise(w * 0.28), vnoiseG(w * 0.23)) * 0.24;
+      vec3 grains = texture2D(uSand, uv).rgb;
+      vec2 slope = texture2D(uSandNormal, uv).xy * 2.0 - 1.0;
+      float detail = 1.0 - smoothstep(28.0, 94.0, dist);
+      sandAlb *= mix(vec3(1.0), clamp(grains * vec3(4.25, 5.1, 6.5), .21, 1.17), detail);
+      sandN += vec3(slope.x, 0.0, slope.y) * .72 * detail;
+    }
     alb += sandAlb * lw.x; detailN += sandN * lw.x; roughSpec += 0.22 * lw.x;
   }
   if (lw.y > 0.01) {
@@ -183,12 +194,9 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
-function makeClipGeo(grid: number, hollow: boolean): THREE.BufferGeometry {
-  if (!hollow) {
-    const g = new THREE.PlaneGeometry(grid, grid, grid, grid);
-    g.rotateX(-Math.PI / 2);
-    return g;
-  }
+interface ClipTile { x0: number; z0: number; x1: number; z1: number; start: number; count: number }
+
+function makeClipRing(grid: number) {
   // 外层中空环：剔除中心被内层覆盖的矩形区域（留 2 格搭接防接缝），减少 ~24% 顶点与大部分片元 discard
   const half = grid >> 1;
   const hole = Math.max(0, (grid >> 2) - 2);
@@ -202,20 +210,24 @@ function makeClipGeo(grid: number, hollow: boolean): THREE.BufferGeometry {
       pos[o + 2] = iz - half;
     }
   }
-  const idx: number[] = [];
-  for (let iz = 0; iz < grid; iz++) {
-    const cz = iz - half + 0.5;
-    for (let ix = 0; ix < grid; ix++) {
-      const cx = ix - half + 0.5;
-      if (Math.abs(cx) < hole && Math.abs(cz) < hole) continue;
-      const a = iz * vRow + ix, b = a + 1, c = a + vRow, d = c + 1;
-      idx.push(a, c, b, b, c, d);
+  const idx: number[] = [], tiles: ClipTile[] = [];
+  const cuts = [-half, -hole, hole, grid - half];
+  // 沿环依次写入 8 个分区，相邻可见分区可合并成一次绘制。
+  for (const [x, z] of [[0, 0], [1, 0], [2, 0], [2, 1], [2, 2], [1, 2], [0, 2], [0, 1]]) {
+    const x0 = cuts[x], x1 = cuts[x + 1], z0 = cuts[z], z1 = cuts[z + 1];
+    const start = idx.length;
+    for (let iz = z0; iz < z1; iz++) {
+      for (let ix = x0; ix < x1; ix++) {
+        const a = (iz + half) * vRow + ix + half, b = a + 1, c = a + vRow, d = c + 1;
+        idx.push(a, c, b, b, c, d);
+      }
     }
+    if (idx.length > start) tiles.push({ x0, z0, x1, z1, start, count: idx.length - start });
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
   g.setIndex(idx);
-  return g;
+  return { geometry: g, tiles };
 }
 
 function loadCompactGroundTex(url: string, maxDim: number, maxAniso: number): THREE.Texture {
@@ -252,15 +264,28 @@ function loadCompactGroundTex(url: string, maxDim: number, maxAniso: number): TH
 }
 
 export class Terrain {
+  private readonly sand = surfaceMaps("sand_03");
   static activeInstance: Terrain | null = null;
   group = new THREE.Group();
   private mats: THREE.ShaderMaterial[] = [];
   private geos: THREE.BufferGeometry[] = [];
+  private tiles: ClipTile[] = [];
+  private tileMasks: number[] = [];
+  private minHeight = -24;
+  private maxHeight = -24;
+  private viewProjection = new THREE.Matrix4();
+  private frustum = new THREE.Frustum();
+  private tileBounds = new THREE.Box3();
   constructor(world: WorldData, levels: number, grid: number, maxAniso: number) {
     Terrain.activeInstance = this;
     // HalfFloat (R16F) 高度图：比 Float32 显存直接减半（7.4MB vs 14.8MB），上传完成后立即释放 CPU 缓冲
     const h16 = new Uint16Array(world.h.length);
-    for (let i = 0; i < h16.length; i++) h16[i] = THREE.DataUtils.toHalfFloat(world.h[i] * 0.05);
+    for (let i = 0; i < h16.length; i++) {
+      const height = world.h[i] * 0.05;
+      this.minHeight = Math.min(this.minHeight, height);
+      this.maxHeight = Math.max(this.maxHeight, height);
+      h16[i] = THREE.DataUtils.toHalfFloat(height);
+    }
     const ht = new THREE.DataTexture(h16, 1921, 1921, THREE.RedFormat, THREE.HalfFloatType);
     ht.magFilter = ht.minFilter = THREE.LinearFilter; ht.wrapS = ht.wrapT = THREE.ClampToEdgeWrapping; ht.needsUpdate = true;
     ht.onUpdate = () => { (ht.image as any).data = null; (ht as any).onUpdate = null; };
@@ -280,23 +305,62 @@ export class Terrain {
     this.group.clear();
     this.mats.forEach((m) => m.dispose()); this.mats = [];
     this.geos.forEach((g) => g.dispose()); this.geos = [];
-    const gSolid = makeClipGeo(grid, false);
-    const gRing = makeClipGeo(grid, true);
+    const gSolid = new THREE.PlaneGeometry(grid, grid, grid, grid);
+    gSolid.rotateX(-Math.PI / 2);
+    const { geometry: gRing, tiles } = makeClipRing(grid);
+    this.tiles = tiles;
+    this.tileMasks = [];
     this.geos.push(gSolid, gRing);
     for (let l = 0; l < totalLevels; l++) {
-      const mat = new THREE.ShaderMaterial({ uniforms: { ...env, ...worldTex, uScale: { value: 8 * 2 ** l }, uLevel: { value: l }, uOrigin: { value: new THREE.Vector2() }, uInner: { value: new THREE.Vector4() } }, vertexShader: VERT, fragmentShader: FRAG });
-      const mesh = new THREE.Mesh(l === 0 ? gSolid : gRing, mat); mesh.frustumCulled = false; mesh.userData.grid = grid;
+      const mat = new THREE.ShaderMaterial({ uniforms: { ...env, ...worldTex, uSand: this.sand.diffuse, uSandNormal: this.sand.normal, uSandReady: this.sand.ready, uScale: { value: 8 * 2 ** l }, uLevel: { value: l }, uOrigin: { value: new THREE.Vector2() }, uInner: { value: new THREE.Vector4() } }, vertexShader: VERT, fragmentShader: FRAG });
+      let geometry: THREE.BufferGeometry = l === 0 ? gSolid : gRing;
+      if (l >= 2) {
+        // 每级使用独立绘制范围，所有外圈共享顶点和索引。
+        geometry = new THREE.BufferGeometry().setAttribute("position", gRing.attributes.position).setIndex(gRing.index);
+        this.geos.push(geometry);
+      }
+      const mesh = new THREE.Mesh(geometry, l < 2 ? mat : [mat]);
+      mesh.frustumCulled = false; mesh.userData.grid = grid;
       this.mats.push(mat); this.group.add(mesh);
     }
   }
-  update(cam: THREE.Vector3) {
+  private cullRing(geometry: THREE.BufferGeometry, level: number, cx: number, cz: number, scale: number) {
+    // 覆盖半精度高度采样误差和顶点着色器的水下下沉量。
+    const minY = this.minHeight - 1 - level * 0.79, maxY = this.maxHeight + 1;
+    const box = this.tileBounds;
+    let mask = 0;
+    for (let i = 0; i < this.tiles.length; i++) {
+      const { x0, x1, z0, z1 } = this.tiles[i];
+      box.min.set(cx + x0 * scale, minY, cz + z0 * scale);
+      box.max.set(cx + x1 * scale, maxY, cz + z1 * scale);
+      if (this.frustum.intersectsBox(box)) mask |= 1 << i;
+    }
+    if (mask === this.tileMasks[level]) return;
+    this.tileMasks[level] = mask;
+    geometry.clearGroups();
+    for (let i = 0; i < this.tiles.length; i++) {
+      if (!(mask & (1 << i))) continue;
+      const { start, count } = this.tiles[i];
+      const previous = geometry.groups[geometry.groups.length - 1];
+      if (previous && previous.start + previous.count === start) previous.count += count;
+      else geometry.addGroup(start, count, 0);
+    }
+  }
+
+  update(camera: THREE.PerspectiveCamera) {
+    camera.updateWorldMatrix(true, false);
+    this.frustum.setFromProjectionMatrix(this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    const cam = camera.position;
     let px = 0, pz = 0, ph = 0;
     for (let l = 0; l < this.mats.length; l++) {
-      const s = 8 * 2 ** l, snap = s * 2, u = this.mats[l].uniforms, grid = (this.group.children[l] as THREE.Mesh).userData.grid;
+      const mesh = this.group.children[l] as THREE.Mesh;
+      const s = 8 * 2 ** l, snap = s * 2, u = this.mats[l].uniforms, grid = mesh.userData.grid;
       const cx = Math.round(cam.x / snap) * snap, cz = Math.round(cam.z / snap) * snap;
       u.uOrigin.value.set(cx, cz);
       u.uInner.value.set(px, pz, ph - s * 0.12, l > 0 ? 1 : 0);
+      if (l >= 2) this.cullRing(mesh.geometry, l, cx, cz, s);
       px = cx; pz = cz; ph = (grid * s) / 2;
     }
+    return this.frustum;
   }
 }

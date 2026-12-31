@@ -70,6 +70,25 @@ await test("share.docks", "停放点由真实数据派生：数量 / 分区 / �
     return { total: S.docks.length, by, src, sea, inBld, farRoad, onRoad, maxSnap: +maxSnap.toFixed(1), minGap: Math.round(minGap), sample: S.docks.slice(0, 5).map((d) => ({ name: d.name, src: d.src, d: d.district, ll: w.toLonLat(d.x, d.z).map((v) => +v.toFixed(5)) })) }; });
   Object.assign(r, a); assert(a.total > 150, `停放点过少：${a.total}`); assert(!a.by.gulangyu, "鼓浪屿不应有停放点"); for (const k of ["siming", "huli", "jimei", "haicang", "tongan", "xiangan"]) assert(a.by[k] > 0, `${k} 应有停放点`);
   assert(a.sea === 0 && a.inBld === 0 && a.farRoad === 0 && a.onRoad === 0, "停放点应在陆地、建筑外、紧邻可骑行道路且不压在车道上"); assert(a.minGap >= 200, "停放点间距过近");
+  // 独立采样架身两侧和长轴，避免中心合规但端部斜穿步道。
+  r.obstructions = await ev(() => {
+    const g = window.__xl, w = g.world, conflicts = [];
+    for (const d of g.sys.sharing.docks) {
+      const dx = Math.sin(d.yaw), dz = Math.cos(d.yaw);
+      samples: for (const side of [-1.15, 0, 1.15]) for (let i = -4; i <= 4; i++) {
+        const x = d.x + dx * (i * 0.95) + dz * side, z = d.z + dz * (i * 0.95) - dx * side;
+        const h = w.nearestRoad(x, z, null, 18, way => w.wayClass[way] <= 9);
+        if (!h || Math.abs(h.y - d.y) > 2.4) continue;
+        const half = w.wayClass[h.way] <= 6 ? w.wayWidth[h.way] / 16 : w.deckHalfWidth(h.way);
+        if (h.dist < half) {
+          conflicts.push({ dock: d.name, way: h.way, along: i * 0.95, side, depth: +(half - h.dist).toFixed(2) });
+          break samples;
+        }
+      }
+    }
+    return conflicts;
+  });
+  assert(!r.obstructions.length, "停放架侵入同层通道 " + JSON.stringify(r.obstructions.slice(0, 3)));
 });
 await test("share.bike", "共享单车：E 扫码解锁 → 骑到另一停放点 → E 还车结算（真实键盘）", async (r) => {
   await fresh(); const d = await ev(() => { const g = window.__xl, S = g.sys.sharing, s = g.world.city.landmarks.find((l) => l.key === "zengcuoan"), a = S.nearest(s.x, s.z).dock; let b = null, bd = 1e9; for (const q of S.docks) { if (q === a) continue; const dd = Math.hypot(q.x - a.x, q.z - a.z); if (dd < bd && g.world.route(a.x, a.z, q.x, q.z, "bike").ok) { bd = dd; b = q; } } const sp = S.spot(a, "bicycle"); g.player.teleport(sp[0] + 0.8, sp[1] + 0.8); return { a: { id: a.id, name: a.name, src: a.src }, b: { id: b.id, name: b.name, x: b.x, z: b.z }, gap: Math.round(bd) }; });
@@ -79,7 +98,12 @@ await test("share.bike", "共享单车：E 扫码解锁 → 骑到另一停放�
   const u = await ev(() => { const g = window.__xl, S = g.sys.sharing, v = g.vehicles.current; return { rental: !!S.rental, kind: v?.kind, name: v?.spec.name, shared: v?.shared, status: S.status(), hudVehicle: window.__xlStore.get().hud.vehicle }; }); r.unlocked = u; assert(u.rental && u.kind === "bicycle" && u.shared && u.name === "共享单车", "应解锁并骑上共享单车");
   await hold(["KeyW"], 2500); const man = await ev(() => { const v = window.__xl.vehicles.current; return { odo: +v.odo.toFixed(1), speed: +v.speed.toFixed(1) }; }); r.manualRide = man; assert(man.odo > 3, "按 W 应能骑行");
   await ev((b) => { const g = window.__xl; g.nav.set({ x: b.x, z: b.z, name: b.name, radius: 9 }, true); g.autopilot = true; g.simSpeed = 3; }, d.b);
-  const arr = await until(() => { const g = window.__xl, S = g.sys.sharing, v = g.vehicles.current; return v && S.inZone(v.pos.x, v.pos.z) && S.near.length && Math.hypot(S.near[0].x - v.pos.x, S.near[0].z - v.pos.z) < 20 && S.near[0].id !== undefined && g.nav.remain < 30; }, 240000, 500);
+  const arr = r.arrival = await until((destId) => {
+    const g = window.__xl, S = g.sys.sharing, v = g.vehicles.current, dock = S.near[0];
+    if (!v || !dock || dock.id !== destId || !S.inZone(v.pos.x, v.pos.z)) return null;
+    const distance = Math.hypot(dock.x - v.pos.x, dock.z - v.pos.z);
+    return distance < 20 && g.nav.remain < 30 && { id: dock.id, distance: +distance.toFixed(1), odo: +v.odo.toFixed(1) };
+  }, 240000, 500, d.b.id);
   await ev(() => { const g = window.__xl; g.autopilot = false; g.simSpeed = 1; g.vehicles.current.speed = 0; }); assert(arr, "应沿骑行路网到达另一停放点"); await sleep(800);
   r.returnPrompt = await prompt(); assert(/E 还车并结算/.test(r.returnPrompt), `应出现还车提示，实际「${r.returnPrompt}」`); const m0 = await ev(() => window.__xl.money);
   await shot("feature-share-riding"); await page.keyboard.press("KeyE"); await sleep(600);

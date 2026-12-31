@@ -94,7 +94,7 @@ void main() {
     float fi = float(i);
     float ang = rot + fi * 1.04719755;
     float frac = (fi + 0.5) / SAMPLES;
-    float rScale = 0.28 + 0.72 * frac * frac;
+    float rScale = 0.075 + 0.925 * frac * frac;
     vec2 suv = clamp(vUv + vec2(cos(ang), sin(ang)) * screenR * rScale, uInvRes, 1.0 - uInvRes);
     float ds = texture2D(tDepth, suv).r;
     if (ds >= 0.99992) continue;
@@ -117,6 +117,8 @@ uniform sampler2D tDiffuse;
 uniform sampler2D tDepth;
 uniform sampler2D tAo;
 uniform vec2 uHalfInvRes;
+uniform float uFocus;
+uniform vec2 uViewScale;
 uniform float uNear;
 uniform float uFar;
 
@@ -132,9 +134,85 @@ vec2 aoSample(vec2 uv, float z, float tolerance, float spatialWeight) {
   return vec2((1.0 - data.r) * weight, weight);
 }
 
+// Trace the reflected view ray in screen space. Interpolate reciprocal depth
+// along the projected segment, then refine the first crossing against scene depth.
+vec3 wetAsphalt(vec3 surface, float weight, vec3 pos, vec3 normal) {
+  float z = -pos.z;
+  if (weight < 0.018 || z > 48.0) return surface;
+  vec3 ray = reflect(normalize(pos), normal);
+  if (ray.z > -0.05) return surface;
+  vec3 endPoint = pos + ray * 36.0;
+  vec2 span = 0.5 - endPoint.xy / (2.0 * endPoint.z * uViewScale) - vUv;
+  if (length(span) < 0.004) return surface;
+  float startInv = 1.0 / z;
+  float endInv = -1.0 / endPoint.z;
+  float lo = 0.0;
+  for (int i = 1; i <= 24; ++i) {
+    float t = float(i) / 24.0;
+    float hi = t * (0.32 + 0.68 * t);
+    vec2 uv = vUv + span * hi;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) break;
+    float sceneZ = linearDepth(texture2D(tDepth, uv).r);
+    float rayZ = 1.0 / mix(startInv, endInv, hi);
+    if (rayZ < sceneZ) {
+      lo = hi;
+      continue;
+    }
+    for (int j = 0; j < 5; ++j) {
+      float mid = (lo + hi) * 0.5;
+      float testZ = linearDepth(texture2D(tDepth, vUv + span * mid).r);
+      if (testZ * mix(startInv, endInv, mid) > 1.0) lo = mid;
+      else hi = mid;
+    }
+    uv = vUv + span * hi;
+    sceneZ = linearDepth(texture2D(tDepth, uv).r);
+    rayZ = 1.0 / mix(startInv, endInv, hi);
+    float error = rayZ - sceneZ;
+    float thickness = 0.24 + 0.045 * rayZ;
+    float confidence = 1.0 - smoothstep(0.5 * thickness, thickness, error);
+    vec2 border = min(uv, 1.0 - uv);
+    confidence *= smoothstep(0.0, 0.04, min(border.x, border.y));
+    confidence *= 1.0 - smoothstep(24.0, 48.0, rayZ);
+    vec2 blur = uHalfInvRes * min(3.2, 0.4 + 4.0 * hi) * (1.0 - 0.62 * weight);
+    vec3 reflected = texture2D(tDiffuse, uv).rgb * 2.0;
+    reflected += texture2D(tDiffuse, uv + blur).rgb + texture2D(tDiffuse, uv - blur).rgb;
+    blur.x = -blur.x;
+    reflected += texture2D(tDiffuse, uv + blur).rgb + texture2D(tDiffuse, uv - blur).rgb;
+    return mix(surface, min(reflected / 6.0, vec3(3.5)), confidence * weight);
+  }
+  return surface;
+}
+
+// Only defocus distant surfaces on close shots. Reject taps from the in-focus silhouette.
+vec3 backgroundLens(vec3 center, float z) {
+  if (uFocus <= 0.0 || z < uFocus * 1.45) return center;
+  float coc = max(0.0, 1.0 / uFocus - 1.45 / z);
+  float radius = min(8.0, 12.0 * coc) * (1.0 - smoothstep(4.0, 7.0, uFocus));
+  if (radius < 0.5) return center;
+  vec2 extent = uHalfInvRes * 0.5 * radius;
+  float rotation = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  vec2 axis = vec2(cos(rotation), sin(rotation));
+  vec3 sum = center;
+  float weight = 1.0;
+  for (int i = 0; i < 16; ++i) {
+    vec2 tap = vUv + axis * extent * sqrt((float(i) + 0.5) / 16.0);
+    float sampleZ = linearDepth(texture2D(tDepth, tap).r);
+    float valid = smoothstep(1.36, 1.75, sampleZ / uFocus);
+    sum += texture2D(tDiffuse, tap).rgb * valid;
+    weight += valid;
+    axis = mat2(-0.737369, 0.675490, -0.675490, -0.737369) * axis;
+  }
+  return mix(center, sum / weight, smoothstep(0.5, 1.5, radius));
+}
+
 void main() {
   vec4 base = texture2D(tDiffuse, vUv);
   float z0 = linearDepth(texture2D(tDepth, vUv).r);
+  vec3 pos = vec3((vUv * 2.0 - 1.0) * uViewScale, -1.0) * z0;
+  vec3 normal = normalize(cross(dFdx(pos), dFdy(pos)));
+  base.rgb = wetAsphalt(base.rgb, 1.0 - base.a, pos, normal);
+  base.a = 1.0;
+  base.rgb = backgroundLens(base.rgb, z0);
   if (z0 >= 230.0) { gl_FragColor = base; return; }
   vec2 pixel = vUv / uHalfInvRes - 0.5;
   vec2 uv = (floor(pixel) + 0.5) * uHalfInvRes;
@@ -145,8 +223,8 @@ void main() {
   sum += aoSample(uv + vec2(0.0, uHalfInvRes.y), z0, tolerance, (1.0 - fraction.x) * fraction.y);
   sum += aoSample(uv + uHalfInvRes, z0, tolerance, fraction.x * fraction.y);
   float ao = 1.0 - sum.x / max(sum.y, 0.35);
-  vec3 tinted = mix(base.rgb * vec3(0.86, 0.91, 1.0), base.rgb, ao);
-  gl_FragColor = vec4(tinted * mix(0.87, 1.0, ao), base.a);
+  vec3 tinted = mix(base.rgb * vec3(0.66, 0.73, 0.82), base.rgb, ao);
+  gl_FragColor = vec4(tinted * mix(0.54, 1.0, ao), base.a);
 }`;
 
 const GRADING_F = /* glsl */ `
@@ -272,7 +350,7 @@ void main() {
   // 轻微胶片 S 曲线提升立体感，同时保护暗部与云层高光细节
   vec3 scurve = col * col * (3.0 - 2.0 * col);
   col = mix(col, scurve, 0.14 * (1.0 - uOvercast * 0.45));
-  float sat = mix(1.08, 1.01, uOvercast * 0.7) + uWarmth * 0.06;
+  float sat = mix(0.93, 0.89, uOvercast) + uWarmth * 0.025;
   col = mix(vec3(luma(col)), col, sat);
   // 柔和电影暗角
   vec2 p = (vUv - 0.5) * vec2(1.18, 1.0);
@@ -321,6 +399,8 @@ export class GTAOPass extends Pass {
         tDiffuse: { value: null },
         tDepth: { value: null },
         tAo: { value: this.aoRT.texture },
+        uFocus: { value: 0 },
+        uViewScale: { value: new THREE.Vector2() },
         uHalfInvRes: { value: new THREE.Vector2(1 / 640, 1 / 360) },
         uNear: { value: 0.75 },
         uFar: { value: 50000 },
@@ -334,12 +414,14 @@ export class GTAOPass extends Pass {
     this.compQuad = new FullScreenQuad(this.compMat);
   }
 
-  syncCamera(cam: THREE.PerspectiveCamera) {
+  syncCamera(cam: THREE.PerspectiveCamera, focus: number) {
+    this.compMat.uniforms.uFocus.value = focus > 0.75 && focus < 7 ? focus : 0;
     const u = this.material.uniforms;
     u.uNear.value = cam.near;
     u.uFar.value = cam.far;
     u.uTanHalfFov.value = Math.tan((cam.fov * Math.PI) / 360);
     u.uAspect.value = cam.aspect;
+    this.compMat.uniforms.uViewScale.value.set(1 / cam.projectionMatrix.elements[0], 1 / cam.projectionMatrix.elements[5]);
     this.compMat.uniforms.uNear.value = cam.near;
     this.compMat.uniforms.uFar.value = cam.far;
   }

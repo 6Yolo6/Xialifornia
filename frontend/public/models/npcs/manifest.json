@@ -3,9 +3,9 @@
   "models": [
     {
       "file": "npc_casual.glb",
-      "verts": 670,
-      "tris": 1240,
-      "bytes": 41884,
+      "verts": 1752,
+      "tris": 3308,
+      "bytes": 91712,
       "id": "npc_casual",
       "name": "滨海游客与休闲市民",
       "kinds": [
@@ -16,9 +16,9 @@
     },
     {
       "file": "npc_commuter.glb",
-      "verts": 574,
-      "tris": 1056,
-      "bytes": 37992,
+      "verts": 1642,
+      "tris": 3104,
+      "bytes": 87740,
       "id": "npc_commuter",
       "name": "地铁上班族与城市通勤者",
       "kinds": [
@@ -30,9 +30,9 @@
     },
     {
       "file": "npc_rider.glb",
-      "verts": 702,
-      "tris": 1308,
-      "bytes": 43276,
+      "verts": 1563,
+      "tris": 2930,
+      "bytes": 81668,
       "id": "npc_rider",
       "name": "外卖骑手与城市快递员",
       "kinds": [
@@ -42,9 +42,9 @@
     },
     {
       "file": "npc_staff.glb",
-      "verts": 656,
-      "tris": 1208,
-      "bytes": 43056,
+      "verts": 1581,
+      "tris": 2958,
+      "bytes": 83768,
       "id": "npc_staff",
       "name": "机场与交通枢纽工作人员",
       "kinds": [

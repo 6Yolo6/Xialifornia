@@ -35,6 +35,24 @@ const CURB_STONE = lin(0xbebbb4), PLANTER_STONE = lin(0x9e9a90), WOOD_DARK = lin
 const RAIL_METAL = lin(0xd6dce2), BOLLARD_RED = lin(0xd83b2d), BOLLARD_WHITE = lin(0xeeeef0), COPING = lin(0xd2cfc7);
 const SKY_WHITE = lin(0xedf0f4), SKY_BEAM = lin(0xd3dae2), SKY_SOFFIT = lin(0x8a95a3), SKY_PIER = lin(0xdce2e8), SKY_LED = [1.0, 0.78, 0.36];
 
+function indexSectionBounds(position: Float32Array, index: Uint16Array | Uint32Array,
+  start: number, end: number, sectionSize: number, pad = 0, lift = 0) {
+  const bounds = new Float32Array(Math.ceil((end - start) / sectionSize) * 6);
+  for (let first = start; first < end; first += sectionSize) {
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    const last = Math.min(first + sectionSize, end);
+    for (let offset = first; offset < last; offset++) {
+      const vertex = index[offset] * 3;
+      const x = position[vertex], y = position[vertex + 1], z = position[vertex + 2];
+      minX = Math.min(minX, x); minY = Math.min(minY, y); minZ = Math.min(minZ, z);
+      maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); maxZ = Math.max(maxZ, z);
+    }
+    bounds.set([minX - pad, minY - pad, minZ - pad, maxX + pad, maxY + lift, maxZ + pad], (first - start) / sectionSize * 6);
+  }
+  return bounds;
+}
+
 // 零装箱连续 TypedArray 几何构建器：消除 V8 number[] 装箱与 GC 尖峰，构建提速 4x~10x
 class Geo {
   private capV = 8192;
@@ -46,6 +64,11 @@ class Geo {
   private c = new Float32Array(8192 * 3);
   private f = new Float32Array(8192 * 3);
   private idx = new Uint32Array(16384);
+  private trim: Uint8Array | null;
+
+  constructor(withTrim = false) {
+    this.trim = withTrim ? new Uint8Array(Math.ceil(this.capI / 3)) : null;
+  }
 
   private growV(need: number) {
     if (this.vc + need <= this.capV) return;
@@ -62,9 +85,14 @@ class Geo {
     let nc = this.capI;
     while (nc < this.ic + need) nc *= 2;
     const ni = new Uint32Array(nc); ni.set(this.idx.subarray(0, this.ic)); this.idx = ni;
+    if (this.trim) {
+      const trim = new Uint8Array(Math.ceil(nc / 3));
+      trim.set(this.trim);
+      this.trim = trim;
+    }
     this.capI = nc;
   }
-  quad(a: number[], b: number[], cc: number[], dd: number[], nx: number, ny: number, nz: number, col: number[], fa: number[], seed: number) {
+  quad(a: number[], b: number[], cc: number[], dd: number[], nx: number, ny: number, nz: number, col: number[], fa: number[], seed: number, trim = false) {
     this.growV(4); this.growI(6);
     const i = this.vc, o = i * 3;
     const p = this.p, n = this.n, c = this.c, f = this.f;
@@ -86,6 +114,7 @@ class Geo {
     if (g >= 0) { ix[io] = i; ix[io + 1] = i + 1; ix[io + 2] = i + 2; ix[io + 3] = i; ix[io + 4] = i + 2; ix[io + 5] = i + 3; }
     else { ix[io] = i; ix[io + 1] = i + 2; ix[io + 2] = i + 1; ix[io + 3] = i; ix[io + 4] = i + 3; ix[io + 5] = i + 2; }
     this.ic = io + 6;
+    if (trim) this.trim?.fill(1, io / 3, this.ic / 3);
   }
   tri(a: number[], b: number[], cc: number[], col: number[], seed = -1) {
     this.growV(3); this.growI(3);
@@ -110,24 +139,27 @@ class Geo {
     this.ic = io + 3;
   }
   // 棱柱：ring = [x,z,...]，墙体 + 屋顶 + 可选女儿墙檐口收边
-  prism(ring: number[], y0: number, y1: number, wall: number[], roof: number[], seed: number, simple: boolean, parapet = false) {
+  prism(ring: number[], y0: number, y1: number, wall: number[], roof: number[], seed: number, simple: boolean, parapet = false, trim = false, facadeBase = y0) {
+    const start = this.ic;
     const n = ring.length / 2; let area = 0;
     for (let i = 0, j = n - 1; i < n; j = i++) area += ring[j * 2] * ring[i * 2 + 1] - ring[i * 2] * ring[j * 2 + 1];
     const sg = area > 0 ? 1 : -1; let u = 0;
+    // Keep the buried skirt and all tower setbacks in the same ground-relative facade coordinates.
+    const bottom = y0 - facadeBase, top = y1 - facadeBase;
     const wallTop = parapet ? y1 + 0.55 : y1;
     const roofY = parapet ? y1 - 0.12 : y1;
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n, x1 = ring[i * 2], z1 = ring[i * 2 + 1], x2 = ring[j * 2], z2 = ring[j * 2 + 1], l = Math.hypot(x2 - x1, z2 - z1);
       if (l < 0.05) continue;
-      const nx = ((z2 - z1) / l) * sg, nz = (-(x2 - x1) / l) * sg, hgt = y1 - y0;
-      this.quad([x1, y0, z1], [x2, y0, z2], [x2, y1, z2], [x1, y1, z1], nx, 0, nz, wall, [u, 0, u + l, 0, u + l, hgt, u, hgt], seed);
+      const nx = ((z2 - z1) / l) * sg, nz = (-(x2 - x1) / l) * sg;
+      this.quad([x1, y0, z1], [x2, y0, z2], [x2, y1, z2], [x1, y1, z1], nx, 0, nz, wall, [u, bottom, u + l, bottom, u + l, top, u, top], seed);
       if (parapet) {
         // 屋顶女儿墙与压顶檐口（外立面、内立面、顶面压顶条）
         const t = 0.28;
         const ix1 = x1 - nx * t, iz1 = z1 - nz * t, ix2 = x2 - nx * t, iz2 = z2 - nz * t;
-        this.quad([x1, y1, z1], [x2, y1, z2], [x2, wallTop, z2], [x1, wallTop, z1], nx, 0, nz, COPING, [0, 0, 0, 0, 0, 0, 0, 0], -1);
-        this.quad([ix2, roofY, iz2], [ix1, roofY, iz1], [ix1, wallTop, iz1], [ix2, wallTop, iz2], -nx, 0, -nz, CONCRETE_INNER, [0, 0, 0, 0, 0, 0, 0, 0], -1);
-        this.quad([x1, wallTop, z1], [x2, wallTop, z2], [ix2, wallTop, iz2], [ix1, wallTop, iz1], 0, 1, 0, COPING, [0, 0, 0, 0, 0, 0, 0, 0], -1);
+        this.quad([x1, y1, z1], [x2, y1, z2], [x2, wallTop, z2], [x1, wallTop, z1], nx, 0, nz, COPING, [0, 0, 0, 0, 0, 0, 0, 0], -1, true);
+        this.quad([ix2, roofY, iz2], [ix1, roofY, iz1], [ix1, wallTop, iz1], [ix2, wallTop, iz2], -nx, 0, -nz, CONCRETE_INNER, [0, 0, 0, 0, 0, 0, 0, 0], -1, true);
+        this.quad([x1, wallTop, z1], [x2, wallTop, z2], [ix2, wallTop, iz2], [ix1, wallTop, iz1], 0, 1, 0, COPING, [0, 0, 0, 0, 0, 0, 0, 0], -1, true);
       }
       u += l;
     }
@@ -162,10 +194,11 @@ class Geo {
         this.ic = io + 3;
       }
     }
+    if (trim) this.trim?.fill(1, start / 3, this.ic / 3);
   }
-  box(x: number, z: number, w: number, d: number, a: number, y0: number, y1: number, wall: number[], roof: number[], seed: number, parapet = false) {
+  box(x: number, z: number, w: number, d: number, a: number, y0: number, y1: number, wall: number[], roof: number[], seed: number, parapet = false, trim = false, facadeBase = y0) {
     const ux = (Math.cos(a) * w) / 2, uz = (Math.sin(a) * w) / 2, vx = (-Math.sin(a) * d) / 2, vz = (Math.cos(a) * d) / 2;
-    this.prism([x - ux - vx, z - uz - vz, x + ux - vx, z + uz - vz, x + ux + vx, z + uz + vz, x - ux + vx, z - uz + vz], y0, y1, wall, roof, seed, true, parapet);
+    this.prism([x - ux - vx, z - uz - vz, x + ux - vx, z + uz - vz, x + ux + vx, z + uz + vz, x - ux + vx, z - uz + vz], y0, y1, wall, roof, seed, true, parapet, trim, facadeBase);
   }
   // 闽南四坡/歇山红瓦坡屋顶（带挑檐）
   hipRoof(x: number, z: number, w: number, d: number, a: number, yBase: number, ridgeH: number, col: number[]) {
@@ -189,9 +222,10 @@ class Geo {
     }
   }
   private sortBlocks(originX: number, originZ: number, indices: Uint16Array | Uint32Array) {
-    const divisions = this.ic > 300000 ? 4 : 2;
+    const divisions = this.ic > 300000 ? 4 : this.ic >= 90000 ? 2 : 1;
+    const trim = this.trim!;
     const cells = new Uint8Array(this.ic / 3);
-    const blocks = Array.from({ length: divisions ** 2 }, () => ({ start: 0, count: 0, minX: Infinity, minY: Infinity, minZ: Infinity, maxX: -Infinity, maxY: -Infinity, maxZ: -Infinity }));
+    const blocks = Array.from({ length: divisions ** 2 }, () => ({ start: 0, count: 0, trimCount: 0, minX: Infinity, minY: Infinity, minZ: Infinity, maxX: -Infinity, maxY: -Infinity, maxZ: -Infinity }));
     const scale = divisions / CH;
     for (let offset = 0; offset < this.ic; offset += 3) {
       const vertex = this.idx[offset] * 3;
@@ -201,6 +235,7 @@ class Geo {
       cells[offset / 3] = cell;
       const block = blocks[cell];
       block.count += 3;
+      block.trimCount += trim[offset / 3] * 3;
       for (let corner = offset; corner < offset + 3; corner++) {
         const index = this.idx[corner] * 3;
         block.minX = Math.min(block.minX, this.p[index]);
@@ -212,18 +247,21 @@ class Geo {
       }
     }
     let cursor = 0;
+    // Store structural indices before trim so LOD can use the same geometry and draw call.
     const positions = blocks.map((block) => {
       block.start = cursor;
       cursor += block.count;
       return block.start;
     });
+    const trimPositions = blocks.map((block) => block.start + block.count - block.trimCount);
     for (let offset = 0; offset < this.ic; offset += 3) {
       const cell = cells[offset / 3];
-      const target = positions[cell];
+      const cursors = trim[offset / 3] ? trimPositions : positions;
+      const target = cursors[cell];
       indices[target] = this.idx[offset];
       indices[target + 1] = this.idx[offset + 1];
       indices[target + 2] = this.idx[offset + 2];
-      positions[cell] += 3;
+      cursors[cell] += 3;
     }
     return blocks.filter((block) => block.count > 0);
   }
@@ -236,14 +274,23 @@ class Geo {
       color[component] = this.c[component] * 255;
     }
     const index = this.vc < 65536 ? new Uint16Array(this.ic) : new Uint32Array(this.ic);
-    const blocks = this.ic >= 90000 && originX !== undefined && originZ !== undefined ? this.sortBlocks(originX, originZ, index) : null;
+    const blocks = this.ic > 0 && this.trim && originX !== undefined && originZ !== undefined
+      ? this.sortBlocks(originX, originZ, index) : null;
     if (!blocks) index.set(this.idx.subarray(0, this.ic));
+    const sectionSize = 3 * 128;
+    const sectionedBlocks = blocks?.map((block) => {
+      // Leave small blocks as a single draw and keep the original triangle order.
+      if (block.count < 3 * 4096) return block;
+      const bounds = indexSectionBounds(this.p, index, block.start, block.start + block.count, sectionSize);
+      tr.push(bounds.buffer);
+      return { ...block, sectionSize, bounds };
+    }) ?? null;
     const o = {
       position: this.p.slice(0, v3),
       normal,
       color: new Uint8Array(color.buffer),
       fac: this.f.slice(0, v3),
-      index, blocks,
+      index, blocks: sectionedBlocks,
     };
     tr.push(o.position.buffer, o.normal.buffer, o.color.buffer, o.fac.buffer, o.index.buffer);
     return o;
@@ -502,8 +549,8 @@ function buildNear(ck: number, opt: { treeDensity: number; forest: boolean }) {
   };
 
   // ---------- 道路与 3D 立体路缘石/绿化带/自行车道/人行道/木栈道
-  const rp: number[] = [], ru: number[] = [], ra: number[] = [], ri: number[] = [];
-  const geo = new Geo(), trees: number[] = [], lamps: number[] = [];
+  const rp: number[] = [], sizes: number[] = [], bits: number[] = [], ri: number[] = [];
+  const geo = new Geo(true), trees: number[] = [], lamps: number[] = [];
 
   // 立体带状道路/步道生成器：顶面铺装 + 可选左右立体路缘石/护坡裙边，杜绝坡地悬空与纸片感
   const raisedRibbon = (
@@ -543,8 +590,8 @@ function buildNear(ck: number, opt: { treeDensity: number; forest: boolean }) {
       }
       const b = rp.length / 3;
       rp.push(lx, yl, lz, rx, yr, rz);
-      ru.push(0, v, 1, v);
-      ra.push(cls, widthM, flags, cls, widthM, flags);
+      sizes.push(v, widthM, v, widthM);
+      bits.push(0, cls, flags, 1, cls, flags);
       if (prev >= 0) {
         ri.push(prev, prev + 1, b, prev + 1, b + 1, b);
         if (autoSkirtL > 0) {
@@ -940,9 +987,14 @@ function buildNear(ck: number, opt: { treeDensity: number; forest: boolean }) {
     }
   }
   const tr: Transferable[] = [];
-  const road = { position: new Float32Array(rp), uv: new Float32Array(ru), attr: new Float32Array(ra), index: rp.length / 3 < 65536 ? new Uint16Array(ri) : new Uint32Array(ri) };
+  const position = new Float32Array(rp);
+  const index = rp.length / 3 < 65536 ? new Uint16Array(ri) : new Uint32Array(ri);
+  const sectionSize = 6 * 32;
+  // ROAD_V can raise distant vertices by 2.4 m. Include rounding tolerance.
+  const sectionBounds = indexSectionBounds(position, index, 0, index.length, sectionSize, 0.1, 2.5);
+  const road = { position, roadSize: new Float32Array(sizes), roadBits: new Uint8Array(bits), index, sectionSize, sectionBounds };
   const tArr = new Float32Array(trees), lArr = new Float32Array(lamps);
-  tr.push(road.position.buffer, road.uv.buffer, road.attr.buffer, road.index.buffer, tArr.buffer, lArr.buffer);
+  tr.push(road.position.buffer, road.roadSize.buffer, road.roadBits.buffer, road.index.buffer, sectionBounds.buffer, tArr.buffer, lArr.buffer);
   return { msg: { road, bld: geo.out(tr, x0, z0), trees: tArr, lamps: lArr }, tr };
 }
 
@@ -1000,22 +1052,22 @@ function buildings(geo: Geo, ck: number, minH: number, boxClipsRoad?: BoxRoadChe
     const y0 = by - 2.5;
 
     if (!near) {
-      geo.box(bx, bz, bw, bd, ba, y0, by + hgt, wall, roof, baseSeed, false);
+      geo.box(bx, bz, bw, bd, ba, y0, by + hgt, wall, roof, baseSeed, false, false, by);
       return;
     }
 
     if (isCBD) {
       // 风格4：现代 CBD 阶梯玻璃幕墙摩天楼（裙房 + 主塔 + 退台顶冠 + 夜间灯带 + 停机坪/塔尖红灯）
       const podH = Math.min(11, Math.max(6.5, hgt * 0.14));
-      geo.box(bx, bz, bw * 1.06, bd * 1.06, ba, y0, by + podH, PODIUM_STONE, CONCRETE, 3 + r * 0.95, true);
+      geo.box(bx, bz, bw * 1.06, bd * 1.06, ba, y0, by + podH, PODIUM_STONE, CONCRETE, 3 + r * 0.95, true, false, by);
       const mainTop = hgt >= 58 ? by + hgt * 0.78 : by + hgt;
-      geo.box(bx, bz, bw * 0.92, bd * 0.92, ba, by + podH - 0.5, mainTop, wall, roof, 3 + r * 0.98, true);
+      geo.box(bx, bz, bw * 0.92, bd * 0.92, ba, by + podH - 0.5, mainTop, wall, roof, 3 + r * 0.98, true, false, by);
       let topY = mainTop;
       let topW = bw * 0.92, topD = bd * 0.92;
       if (hgt >= 58) {
         topW = bw * 0.72; topD = bd * 0.72;
         topY = by + hgt;
-        geo.box(bx, bz, topW, topD, ba, mainTop - 0.5, topY, wall.map((v) => v * 1.04), roof, 3 + r2 * 0.98, true);
+        geo.box(bx, bz, topW, topD, ba, mainTop - 0.5, topY, wall.map((v) => v * 1.04), roof, 3 + r2 * 0.98, true, false, by);
       }
       // 顶冠景观暖金灯带（白天银白、夜间自动点亮）
       geo.box(bx, bz, topW + 0.35, topD + 0.35, ba, topY - 0.55, topY + 0.25, CROWN_GOLD, CROWN_GOLD, -3, false);
@@ -1030,18 +1082,18 @@ function buildings(geo: Geo, ck: number, minH: number, boxClipsRoad?: BoxRoadChe
     } else if (isNanyang) {
       // 风格1：思明/中山路南洋骑楼（底层柱廊 + 挑檐遮雨棚 + 夜间商铺灯箱 + 山花女儿墙）
       const arcH = 4.1;
-      geo.box(bx, bz, bw * 0.86, bd * 0.84, ba, y0, by + arcH, wall.map((v) => v * 0.82), CONCRETE, 5 + r * 0.98, false);
+      geo.box(bx, bz, bw * 0.86, bd * 0.84, ba, y0, by + arcH, wall.map((v) => v * 0.82), CONCRETE, 5 + r * 0.98, false, false, by);
       // 沿长边布置骑楼立柱
       const spans = Math.max(2, Math.min(6, Math.round(bw / 4.2)));
       for (let s = 0; s <= spans; s++) {
         const lx = -bw * 0.46 + (s / spans) * bw * 0.92;
         for (const sd of [-1, 1]) {
           const lz = sd * bd * 0.46;
-          geo.box(bx + ca * lx - sa * lz, bz + sa * lx + ca * lz, 0.58, 0.58, ba, by - 1.2, by + arcH, PODIUM_STONE, PODIUM_STONE, -1, false);
+          geo.box(bx + ca * lx - sa * lz, bz + sa * lx + ca * lz, 0.58, 0.58, ba, by - 1.2, by + arcH, PODIUM_STONE, PODIUM_STONE, -1, false, true);
         }
       }
       // 2F 以上骑楼主楼体 + 挑檐腰线 + 商招灯带
-      geo.box(bx, bz, bw, bd, ba, by + arcH - 0.15, by + hgt, wall, roof, 5 + r * 0.98, true);
+      geo.box(bx, bz, bw, bd, ba, by + arcH - 0.15, by + hgt, wall, roof, 5 + r * 0.98, true, false, by);
       geo.box(bx, bz, bw + 0.55, bd + 0.55, ba, by + arcH - 0.25, by + arcH + 0.28, COPING, COPING, -1, false);
       geo.box(bx, bz, bw * 0.72, bd + 0.35, ba, by + arcH + 0.32, by + arcH + 1.05, CROWN_GOLD, CROWN_GOLD, -3, false);
       // 顶层南洋山花女儿墙中央牌楼
@@ -1049,28 +1101,28 @@ function buildings(geo: Geo, ck: number, minH: number, boxClipsRoad?: BoxRoadChe
     } else if (isJiageng) {
       // 风格3：集美嘉庚风格（白石台基 + 红砖/米白墙身 + 翠绿琉璃瓦四坡挑檐大屋顶）
       geo.box(bx, bz, bw + 0.4, bd + 0.4, ba, y0, by + 1.6, PODIUM_STONE, PODIUM_STONE, -1, false);
-      geo.box(bx, bz, bw, bd, ba, by + 1.2, by + hgt, wall, roof, 5 + r * 0.98, false);
+      geo.box(bx, bz, bw, bd, ba, by + 1.2, by + hgt, wall, roof, 5 + r * 0.98, false, false, by);
       geo.box(bx, bz, bw + 0.65, bd + 0.65, ba, by + hgt - 0.35, by + hgt + 0.18, COPING, COPING, -1, false);
       geo.hipRoof(bx, bz, bw + 0.5, bd + 0.5, ba, by + hgt + 0.1, 2.2 + r * 1.4, roof);
     } else if (isMinnan && hgt <= 20) {
       // 风格2：闽南红砖/鼓浪屿坡屋顶建筑（石砌勒脚 + 四坡红瓦挑檐 + 脊饰）
-      geo.box(bx, bz, bw, bd, ba, y0, by + hgt, wall, roof, 2 + r * 0.98, false);
+      geo.box(bx, bz, bw, bd, ba, y0, by + hgt, wall, roof, 2 + r * 0.98, false, false, by);
       geo.hipRoof(bx, bz, bw, bd, ba, by + hgt, 1.6 + r * 1.2, roof);
     } else if (isResTower) {
       // 风格5：滨海现代高层住宅（底部商业裙房 + 塔身 + 外挑立体阳台层 + 屋顶电梯机房）
       const podH = 4.2;
-      geo.box(bx, bz, bw + 0.5, bd + 0.5, ba, y0, by + podH, PODIUM_STONE, CONCRETE, 1 + r * 0.9, false);
-      geo.box(bx, bz, bw, bd, ba, by + podH - 0.3, by + hgt, wall, roof, 1 + r * 0.98, true);
+      geo.box(bx, bz, bw + 0.5, bd + 0.5, ba, y0, by + podH, PODIUM_STONE, CONCRETE, 1 + r * 0.9, false, false, by);
+      geo.box(bx, bz, bw, bd, ba, by + podH - 0.3, by + hgt, wall, roof, 1 + r * 0.98, true, false, by);
       // 沿长边两侧每隔 2 层加设外挑 3D 立体阳台带
       const stepY = 6.3;
       for (let y = by + podH + 2.8; y < by + hgt - 2.0; y += stepY) {
-        geo.box(bx, bz, bw * 0.62, bd + 1.35, ba, y, y + 0.32, COPING, COPING, -1, false);
+        geo.box(bx, bz, bw * 0.62, bd + 1.35, ba, y, y + 0.32, COPING, COPING, -1, false, true);
       }
       const pw = bw * (0.34 + r * 0.12), pd = bd * (0.34 + r * 0.12), ph = hgt > 32 ? 3.0 + r * 2.4 : 2.2 + r * 1.4;
       geo.box(bx, bz, pw, pd, ba, by + hgt - 0.1, by + hgt + ph, wall.map((v) => v * 0.84), CONCRETE, -1, false);
     } else if (isInd) {
       // 风格6：现代科技园/厂房（大跨体量 + 屋顶采光天窗脊 + 入口雨棚）
-      geo.box(bx, bz, bw, bd, ba, y0, by + hgt, wall, roof, 4 + r * 0.98, true);
+      geo.box(bx, bz, bw, bd, ba, y0, by + hgt, wall, roof, 4 + r * 0.98, true, false, by);
       const bays = Math.max(1, Math.min(3, Math.floor(bw / 16)));
       for (let b = 0; b < bays; b++) {
         const lx = -bw * 0.34 + (bays === 1 ? 0 : (b / (bays - 1)) * bw * 0.68);
@@ -1078,7 +1130,7 @@ function buildings(geo: Geo, ck: number, minH: number, boxClipsRoad?: BoxRoadChe
       }
     } else {
       // 风格7：滨海度假酒店 / 商业配套体
-      geo.box(bx, bz, bw, bd, ba, y0, by + hgt, wall, roof, ty + r * 0.98, hgt >= 6.5);
+      geo.box(bx, bz, bw, bd, ba, y0, by + hgt, wall, roof, ty + r * 0.98, hgt >= 6.5, false, by);
       if (hgt >= 14) {
         geo.box(bx, bz, bw + 0.3, bd + 0.3, ba, by + hgt - 0.45, by + hgt + 0.15, CROWN_GOLD, CROWN_GOLD, -3, false);
         geo.box(bx, bz, bw * 0.38, bd * 0.36, ba, by + hgt - 0.1, by + hgt + 2.2 + r * 1.8, wall.map((v) => v * 0.84), CONCRETE, -1, false);
@@ -1131,7 +1183,7 @@ function buildings(geo: Geo, ck: number, minH: number, boxClipsRoad?: BoxRoadChe
           ? STEEL
           : wall.map((v) => v * 0.68);
     const useParapet = near && ty !== 7 && effHgt >= 6.5 && !isl && ty !== 2;
-    geo.prism(ring, ty === 7 ? y1 - 0.6 : y0 - 2.5, y1, wall, roof, (isNanyang ? 5 : ty) + r * 0.98, !near, useParapet);
+    geo.prism(ring, ty === 7 ? y1 - 0.6 : y0 - 2.5, y1, wall, roof, (isNanyang ? 5 : ty) + r * 0.98, !near, useParapet, false, ty === 7 ? y1 - 0.6 : y0);
     const spanX = maxX - minX, spanZ = maxZ - minZ;
     if (near && ty !== 7 && effHgt >= hgt - 0.5) {
       if ((isJiageng || isl || ty === 2) && hgt <= 22 && spanX >= 6 && spanZ >= 6 && spanX <= 42 && spanZ <= 42) {
@@ -1171,7 +1223,7 @@ function buildings(geo: Geo, ck: number, minH: number, boxClipsRoad?: BoxRoadChe
       const wholeBlocked = boxClipsRoad ? boxClipsRoad(bx, bz, bw, bd, ba, by - 2.5, by + hgt, 0.75) : false;
       if (!wholeBlocked && hgt >= 28 && parts === 2 && (ty === 1 || ty === 3 || ty === 8)) {
         // 共享底部商业裙房 + 双塔楼
-        geo.box(bx, bz, bw, bd, ba, by - 2.5, by + 4.8, PODIUM_STONE, CONCRETE, 3 + r * 0.9, true);
+        geo.box(bx, bz, bw, bd, ba, by - 2.5, by + 4.8, PODIUM_STONE, CONCRETE, 3 + r * 0.9, true, false, by);
       }
       for (let p = 0; p < parts; p++) {
         const lx = -bw * 0.5 + subW * 0.5 + p * (subW + gap);
@@ -1240,7 +1292,7 @@ function infillUrbanGaps(
           ? TERRACOTTA[(r2 * 3) | 0]
           : wall.map((v) => v * 0.68);
       const pitched = (dist === 7 || ty === 2 || (dist === 3 && hgt <= 20)) && hgt <= 20;
-      geo.box(cx, cz, w, d, ang, minY - 2.5, minY + hgt, wall, roof, ty + r1 * 0.98, !pitched && hgt >= 7);
+      geo.box(cx, cz, w, d, ang, minY - 2.5, minY + hgt, wall, roof, ty + r1 * 0.98, !pitched && hgt >= 7, false, minY);
       if (pitched) geo.hipRoof(cx, cz, w, d, ang, minY + hgt, 1.5 + r2 * 1.1, roof);
       else if (hgt >= 18) geo.box(cx, cz, w * 0.36, d * 0.36, ang, minY + hgt - 0.1, minY + hgt + 2.4 + r2 * 1.5, wall.map((v) => v * 0.84), CONCRETE, -1, false);
       stamp(cx, cz, rad - 1.5, 2);

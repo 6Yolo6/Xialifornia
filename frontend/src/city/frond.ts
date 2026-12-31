@@ -4,6 +4,7 @@ export function palmFrond(length: number, halfWidth: number, lift: number, drop:
   const geometry = new THREE.BufferGeometry();
   const positions: number[] = [];
   const indices: number[] = [];
+  const frondUv: number[] = [];
   const sample = (progress: number, side: number, width = 0, ribRidge = 0) => {
     // Graceful royal-palm / coconut-palm silhouette: fuller mid-blade, tapered feathered tip
     const envelope = Math.sin(Math.pow(progress, 0.72) * Math.PI) * (1 - 0.12 * progress);
@@ -19,6 +20,7 @@ export function palmFrond(length: number, halfWidth: number, lift: number, drop:
     const forward = length * progress * (1 - 0.08 * progress) + spread * 0.60;
     const swayX = halfWidth * 0.085 * Math.sin(progress * Math.PI);
     positions.push(side * spread + swayX, height, forward);
+    frondUv.push(progress, side * width);
     return positions.length / 3 - 1;
   };
   let root = sample(0, 0, 0, 0.055);
@@ -37,6 +39,7 @@ export function palmFrond(length: number, halfWidth: number, lift: number, drop:
     root = end;
   }
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(frondUv, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   return geometry;
